@@ -1,5 +1,7 @@
 import { apiBaseUrl, buildApiHeaders } from '@/lib/api-headers';
 import type { BillingPayload } from '@/lib/billing';
+import { filterChatMessagesByStudent, parentMessageBody, parentMessagesPath } from '@/lib/chat';
+import { mergeOrganization, organizationFromParentMe } from '@/lib/parent-org';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
 
 export class ApiError extends Error {
@@ -37,6 +39,7 @@ export type Child = {
 export type ParentMe = {
   user: { id: string; email: string | null };
   organization_id: string;
+  organization?: Organization | null;
   role: string;
   enabled_modules: string[];
   features: {
@@ -134,7 +137,9 @@ export type ChatMessage = {
   body: string;
   created_at?: string | null;
   sender_role?: string | null;
+  sender_kind?: 'guardian' | 'school' | string | null;
   sender_name?: string | null;
+  student_id?: string | null;
   mine?: boolean;
 };
 
@@ -325,19 +330,11 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
         organizationId: organization.id || null,
       });
       const orgFromMe = Array.isArray(me.organizations) ? (me.organizations as Organization[]) : [];
-      if (orgFromMe.length > 0 && organizations.length === 0) {
-        organizations = orgFromMe;
+      for (const item of orgFromMe) {
+        organizations = mergeOrganization(organizations, item);
       }
-      const org: Organization = {
-        id: String(me.organization_id ?? organization.id),
-        name: organization.name || String(me.organization_name ?? 'Escola'),
-        slug: organization.slug ?? null,
-        logo_url: organization.logo_url ?? null,
-        role: 'responsavel',
-      };
-      if (!organizations.some((item) => item.id === org.id) && org.id) {
-        organizations.push(org);
-      }
+      const org = organizationFromParentMe(me, organization) as Organization;
+      organizations = mergeOrganization(organizations, org);
       const children = asArray<Record<string, unknown>>(me.children).map((child) => {
         const childOrgId = typeof child.organization_id === 'string' ? child.organization_id : org.id;
         const childOrg = organizations.find((item) => item.id === childOrgId) ?? org;
@@ -362,6 +359,7 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
         },
         children,
         organizations,
+        organization: org,
       });
     } catch (error) {
       if (error instanceof ApiError && (error.status === 403 || error.status === 400)) {
@@ -489,9 +487,10 @@ export async function fetchBilling(): Promise<BillingPayload> {
   return apiRequest<BillingPayload>('/api/parent/billing');
 }
 
-export async function fetchMessages(): Promise<ChatMessage[]> {
+export async function fetchMessages(studentId?: string | null): Promise<ChatMessage[]> {
   try {
-    return asArray<ChatMessage>(await apiRequest('/api/parent/messages'));
+    const rows = asArray<ChatMessage>(await apiRequest(parentMessagesPath(studentId)));
+    return filterChatMessagesByStudent(rows, studentId);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return [];
     throw error;
@@ -501,7 +500,7 @@ export async function fetchMessages(): Promise<ChatMessage[]> {
 export async function sendMessage(body: string, studentId?: string | null): Promise<ChatMessage | void> {
   return apiRequest('/api/parent/messages', {
     method: 'POST',
-    body: { body, student_id: studentId ?? undefined },
+    body: parentMessageBody(body, studentId),
   });
 }
 

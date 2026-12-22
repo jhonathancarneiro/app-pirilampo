@@ -14,7 +14,9 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function FinanceScreen() {
   const { colors } = useAppTheme();
-  const { canFinance } = useAppState();
+  const { canFinance, activeChild, activeOrganization } = useAppState();
+  const studentId = activeChild?.student_id ?? null;
+  const organizationId = activeOrganization?.id ?? null;
   const [items, setItems] = useState<BillingItem[]>([]);
   const [filter, setFilter] = useState<BillingFilter>('all');
   const [loading, setLoading] = useState(true);
@@ -25,14 +27,22 @@ export default function FinanceScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setItems([]);
+    setSelected(null);
     try {
-      setItems(normalizeBilling(await fetchBilling()));
+      if (!organizationId && !studentId) return;
+      const normalized = normalizeBilling(await fetchBilling());
+      setItems(
+        studentId
+          ? normalized.filter((item) => !item.studentId || item.studentId === studentId)
+          : normalized,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar o financeiro.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [organizationId, studentId]);
 
   useEffect(() => {
     if (!canFinance) return undefined;

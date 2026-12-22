@@ -26,16 +26,20 @@ const CATEGORY_BADGE: Record<PushCategory, IconBadgeKey> = {
 
 export default function ProfileScreen() {
   const { colors, preference, setPreference } = useAppTheme();
-  const { profile, organizations, logout, setThemePreference } = useAppState();
+  const { profile, organizations, logout, setThemePreference, activeChild, activeOrganization } = useAppState();
+  const studentId = activeChild?.student_id ?? null;
+  const organizationId = activeOrganization?.id ?? null;
   const [prefs, setPrefs] = useState<PushPreferences | null>(null);
 
   const load = useCallback(async () => {
+    setPrefs(null);
     try {
+      if (!organizationId && !studentId) return;
       setPrefs(await fetchPushPreferences());
     } catch {
       setPrefs(null);
     }
-  }, []);
+  }, [organizationId, studentId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
