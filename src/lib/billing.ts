@@ -53,6 +53,7 @@ export type StudentCharge = {
   due_date?: string | null;
   status?: string | null;
   paid_date?: string | null;
+  asaas_charges?: AsaasCharge[] | null;
 };
 
 export type BillingPayload = {
@@ -91,6 +92,32 @@ function latestAsaas(charges: AsaasCharge[], feeId: string): AsaasCharge | undef
   return charges.find((charge) => charge.monthly_fee_id === feeId);
 }
 
+function pickAsaasCharge(charges: AsaasCharge[]): AsaasCharge | undefined {
+  return (
+    charges.find((charge) => charge.pix_payload || charge.pix_encoded_image || charge.invoice_url || charge.bank_slip_url) ??
+    charges[0]
+  );
+}
+
+function asaasForStudentCharge(charge: StudentCharge, rootCharges: AsaasCharge[]): AsaasCharge | undefined {
+  const nested = charge.asaas_charges ?? [];
+  if (nested.length > 0) return pickAsaasCharge(nested);
+  return pickAsaasCharge(rootCharges.filter((item) => item.student_charge_id === charge.id));
+}
+
+function collectAsaasCharges(payload: BillingPayload | null | undefined): AsaasCharge[] {
+  const root = payload?.asaas_charges ?? [];
+  const nested = (payload?.student_charges ?? []).flatMap((charge) => charge.asaas_charges ?? []);
+  const seen = new Set<string>();
+  const merged: AsaasCharge[] = [];
+  for (const charge of [...root, ...nested]) {
+    if (!charge?.id || seen.has(charge.id)) continue;
+    seen.add(charge.id);
+    merged.push(charge);
+  }
+  return merged;
+}
+
 function chargeForRef(charges: PaymentCharge[], refId: string): PaymentCharge | undefined {
   return charges.find((charge) => charge.charge_ref_id === refId);
 }
@@ -99,7 +126,7 @@ export function normalizeBilling(payload: BillingPayload | null | undefined, tod
   const fees = payload?.monthly_fees ?? [];
   const paymentCharges = payload?.payment_charges ?? [];
   const studentCharges = payload?.student_charges ?? [];
-  const asaasCharges = payload?.asaas_charges ?? [];
+  const asaasCharges = collectAsaasCharges(payload);
 
   const feeItems: BillingItem[] = fees.map((fee) => {
     const asaas = latestAsaas(asaasCharges, fee.id);
@@ -127,7 +154,7 @@ export function normalizeBilling(payload: BillingPayload | null | undefined, tod
 
   const extraItems: BillingItem[] = studentCharges.map((charge) => {
     const payment = chargeForRef(paymentCharges, charge.id);
-    const asaas = asaasCharges.find((item) => item.student_charge_id === charge.id);
+    const asaas = asaasForStudentCharge(charge, asaasCharges);
     const status = mapBillingStatus(charge.status ?? payment?.status ?? asaas?.status, charge.due_date, today);
     return {
       id: `charge:${charge.id}`,

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChildHeader } from '@/components/ChildHeader';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton, SecondaryButton, Segmented } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { isAgendaTab, resolveAgendaTab, type AgendaTab } from '@/lib/agenda-tab';
 import { addDaysISO, formatDateBR, todayISO, weekdayShort } from '@/lib/format';
 import {
   fetchDailyAgenda,
@@ -20,8 +21,6 @@ import {
 import { downloadReportCardPdf, shareReportCard } from '@/services/report-card';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
-type AgendaTab = 'diario' | 'boletim' | 'tarefas' | 'ocorrencias';
-
 function subjectName(subject: ReportCard['grades'][number]['subject']): string {
   if (!subject) return 'Disciplina';
   if (Array.isArray(subject)) return subject[0]?.name ?? 'Disciplina';
@@ -31,12 +30,8 @@ function subjectName(subject: ReportCard['grades'][number]['subject']): string {
 export default function AgendaScreen() {
   const { colors } = useAppTheme();
   const { activeChild, token, activeOrganization } = useAppState();
-  const params = useLocalSearchParams<{ tab?: string }>();
-  const initial = (['diario', 'boletim', 'tarefas', 'ocorrencias'] as AgendaTab[]).includes(params.tab as AgendaTab)
-    ? (params.tab as AgendaTab)
-    : 'diario';
-  const [tabOverride, setTabOverride] = useState<AgendaTab | null>(null);
-  const tab = tabOverride ?? initial;
+  const params = useLocalSearchParams<{ tab?: string | string[] }>();
+  const [tab, setTab] = useState<AgendaTab>(() => resolveAgendaTab(params.tab));
   const [date, setDate] = useState(todayISO());
   const [agenda, setAgenda] = useState<DailyAgendaEntry[]>([]);
   const [report, setReport] = useState<ReportCard | null>(null);
@@ -45,6 +40,15 @@ export default function AgendaScreen() {
   const [loading, setLoading] = useState(true);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const raw = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+      if (isAgendaTab(raw)) {
+        setTab(raw);
+      }
+    }, [params.tab]),
+  );
 
   const days = useMemo(() => {
     const today = todayISO();
@@ -104,7 +108,7 @@ export default function AgendaScreen() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 28, gap: 14 }}>
         <Segmented
           value={tab}
-          onChange={setTabOverride}
+          onChange={setTab}
           options={[
             { id: 'diario', label: 'Diário' },
             { id: 'boletim', label: 'Boletim' },

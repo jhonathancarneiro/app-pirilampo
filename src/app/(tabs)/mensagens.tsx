@@ -5,7 +5,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChildHeader } from '@/components/ChildHeader';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton, Segmented } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { isGuardianChatMessage } from '@/lib/chat';
 import { formatDateBR } from '@/lib/format';
+import { pollOptionPercent } from '@/lib/polls';
 import {
   fetchAnnouncements,
   fetchCirculars,
@@ -22,7 +24,9 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function MessagesScreen() {
   const { colors } = useAppTheme();
-  const { canChat, activeChild } = useAppState();
+  const { canChat, activeChild, activeOrganization } = useAppState();
+  const studentId = activeChild?.student_id ?? null;
+  const organizationId = activeOrganization?.id ?? null;
   const [tab, setTab] = useState<'comunicados' | 'chat'>('comunicados');
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [circulars, setCirculars] = useState<Announcement[]>([]);
@@ -36,12 +40,17 @@ export default function MessagesScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setAnnouncements([]);
+    setCirculars([]);
+    setPolls([]);
+    setMessages([]);
     try {
+      if (!organizationId && !studentId) return;
       const [anns, circs, pollRows, chat] = await Promise.all([
         fetchAnnouncements().catch(() => []),
         fetchCirculars().catch(() => []),
         fetchPolls().catch(() => []),
-        fetchMessages().catch(() => []),
+        fetchMessages(studentId).catch(() => []),
       ]);
       setAnnouncements(anns);
       setCirculars(circs);
@@ -52,7 +61,7 @@ export default function MessagesScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [organizationId, studentId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -83,9 +92,9 @@ export default function MessagesScreen() {
   const submitChat = async () => {
     if (!draft.trim() || !canChat) return;
     try {
-      await sendMessage(draft.trim(), activeChild?.student_id);
+      await sendMessage(draft.trim(), studentId);
       setDraft('');
-      setMessages(await fetchMessages());
+      setMessages(await fetchMessages(studentId));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
     }
@@ -124,7 +133,7 @@ export default function MessagesScreen() {
                   <Text style={{ color: colors.foreground, fontWeight: '600', marginBottom: 8 }}>{poll.title}</Text>
                   {poll.options.map((option) => {
                     const selected = chosen === option.id;
-                    const percent = option.percent ?? 0;
+                    const percent = pollOptionPercent(option, poll.options);
                     return (
                       <Pressable
                         key={option.id}
@@ -144,9 +153,7 @@ export default function MessagesScreen() {
                             {selected ? '✓ ' : ''}
                             {option.label}
                           </Text>
-                          {option.percent != null ? (
-                            <Text style={{ color: colors.mutedForeground, fontVariant: ['tabular-nums'] }}>{option.percent}%</Text>
-                          ) : null}
+                          <Text style={{ color: colors.mutedForeground, fontVariant: ['tabular-nums'] }}>{percent}%</Text>
                         </View>
                       </Pressable>
                     );
@@ -182,22 +189,25 @@ export default function MessagesScreen() {
           <View style={{ flex: 1, paddingTop: 14 }}>
             <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
               {messages.length === 0 ? <EmptyState title="Nenhuma conversa ainda" detail="Quando a escola responder, as mensagens aparecem aqui." /> : null}
-              {messages.map((message) => (
-                <View
-                  key={message.id}
-                  style={{
-                    alignSelf: message.mine ? 'flex-end' : 'flex-start',
-                    backgroundColor: message.mine ? colors.primarySoft : colors.card,
-                    borderRadius: 14,
-                    padding: 12,
-                    maxWidth: '86%',
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                  }}
-                >
-                  <Text style={{ color: colors.foreground }}>{message.body}</Text>
-                </View>
-              ))}
+              {messages.map((message) => {
+                const mine = isGuardianChatMessage(message);
+                return (
+                  <View
+                    key={message.id}
+                    style={{
+                      alignSelf: mine ? 'flex-end' : 'flex-start',
+                      backgroundColor: mine ? colors.primary : colors.card,
+                      borderRadius: 14,
+                      padding: 12,
+                      maxWidth: '86%',
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Text style={{ color: mine ? colors.primaryForeground : colors.foreground }}>{message.body}</Text>
+                  </View>
+                );
+              })}
             </ScrollView>
             {canChat ? (
               <View style={{ flexDirection: 'row', gap: 8, paddingBottom: 12 }}>

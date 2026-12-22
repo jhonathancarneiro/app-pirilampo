@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 
+import { resolveExpoProjectId } from '@/lib/project-id';
 import { registerPushToken, unregisterPushToken } from '@/services/api';
 import { loadPushToken, savePushToken } from '@/services/session';
 import { secureDelete } from '@/services/secure-storage';
@@ -18,10 +19,22 @@ Notifications.setNotificationHandler({
 });
 
 function projectId(): string | undefined {
-  return (
-    Constants.easConfig?.projectId ??
-    (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId
-  );
+  const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined;
+  return resolveExpoProjectId({
+    expoConfigProjectId: extra?.eas?.projectId,
+    easConfigProjectId: Constants.easConfig?.projectId,
+    envProjectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID,
+  });
+}
+
+function warnPush(message: string, error?: unknown) {
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    if (error !== undefined) {
+      console.warn(`[push] ${message}`, error);
+    } else {
+      console.warn(`[push] ${message}`);
+    }
+  }
 }
 
 export async function registerForPush(_organizationId: string | null): Promise<string | null> {
@@ -44,14 +57,20 @@ export async function registerForPush(_organizationId: string | null): Promise<s
   }
   if (status !== 'granted') return null;
 
+  const id = projectId();
+  if (!id) {
+    warnPush(
+      'projectId do EAS não configurado. Defina extra.eas.projectId, easConfig.projectId ou EXPO_PUBLIC_EAS_PROJECT_ID.',
+    );
+  }
+
   try {
-    const token = (
-      await Notifications.getExpoPushTokenAsync(projectId() ? { projectId: projectId() } : undefined)
-    ).data;
+    const token = (await Notifications.getExpoPushTokenAsync(id ? { projectId: id } : undefined)).data;
     await savePushToken(token);
     await registerPushToken(token, Platform.OS);
     return token;
-  } catch {
+  } catch (error) {
+    warnPush('Falha ao registrar o token Expo Push.', error);
     return null;
   }
 }
