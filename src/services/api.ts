@@ -1,7 +1,21 @@
 import { apiBaseUrl, buildApiHeaders } from '@/lib/api-headers';
 import type { BillingPayload } from '@/lib/billing';
-import { filterChatMessagesByStudent, parentMessageBody, parentMessagesPath } from '@/lib/chat';
+import {
+  filterChatMessagesByStudent,
+  parentMessageBody,
+  parentMessagesPath,
+  staffConversationsPath,
+  staffMessageBody,
+  staffThreadPath,
+  type ChatAttachmentFields,
+} from '@/lib/chat';
+import {
+  mobileMeFromAuthAndParent,
+  normalizeMobileMe,
+  type MobileMeResponse,
+} from '@/lib/mobile-me';
 import { mergeOrganization, organizationFromParentMe } from '@/lib/parent-org';
+import { normalizePoll } from '@/lib/polls';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
 
 export class ApiError extends Error {
@@ -89,6 +103,7 @@ export type PollOption = {
   label: string;
   sort_order?: number | null;
   votes?: number | null;
+  vote_count?: number | null;
   percent?: number | null;
 };
 
@@ -98,6 +113,7 @@ export type Poll = {
   description?: string | null;
   due_date?: string | null;
   active?: boolean;
+  total_votes?: number | null;
   options: PollOption[];
   my_responses?: { option_id: string; student_id?: string | null }[];
 };
@@ -140,7 +156,69 @@ export type ChatMessage = {
   sender_kind?: 'guardian' | 'school' | string | null;
   sender_name?: string | null;
   student_id?: string | null;
+  guardian_id?: string | null;
   mine?: boolean;
+  read_by_parent_at?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_mime_type?: string | null;
+  attachment_size_bytes?: number | null;
+  attachment_url?: string | null;
+};
+
+export type StaffConversation = {
+  guardian_id: string;
+  student_id: string;
+  guardian_name: string;
+  student_name: string;
+  class_name?: string | null;
+  last_message?: string | null;
+  last_message_at?: string | null;
+  last_sender_kind?: string | null;
+  message_count?: number | null;
+};
+
+export type StaffClass = {
+  id: string;
+  name: string;
+  grade?: string | null;
+};
+
+export type StaffStudent = {
+  id: string;
+  name: string;
+  class_id?: string | null;
+  class_name?: string | null;
+  photo_url?: string | null;
+};
+
+export type StaffAttendanceRow = {
+  id?: string | null;
+  student_id: string;
+  class_id?: string | null;
+  recorded_date?: string | null;
+  status: string;
+  notes?: string | null;
+};
+
+export type StaffOccurrence = {
+  id: string;
+  type?: string | null;
+  title: string;
+  description?: string | null;
+  occurred_at?: string | null;
+  student_id?: string | null;
+  class_id?: string | null;
+  student_name?: string | null;
+  visible_to_guardian?: boolean | null;
+};
+
+export type UploadedAttachment = {
+  attachment_path: string;
+  attachment_name: string;
+  attachment_mime_type: string;
+  attachment_size_bytes: number;
+  attachment_url?: string | null;
 };
 
 export type UnreadCounts = {
@@ -287,12 +365,29 @@ export async function login(email: string, password: string): Promise<string> {
   return loginWithSupabase(email, password);
 }
 
-export async function fetchAuthOrganizations(token: string): Promise<Organization[]> {
-  const payload = await apiRequest<{ organizations?: Organization[] }>('/api/auth/me', {
+export async function fetchAuthMe(token: string): Promise<{
+  user: { id: string; email: string | null };
+  organizations: Organization[];
+}> {
+  const payload = await apiRequest<{
+    user?: { id?: string; email?: string | null };
+    organizations?: Organization[];
+  }>('/api/auth/me', {
     token,
     organizationId: null,
   });
-  return (payload.organizations ?? []).filter((org) => !org.role || org.role === 'responsavel');
+  return {
+    user: {
+      id: payload.user?.id ?? '',
+      email: payload.user?.email ?? null,
+    },
+    organizations: payload.organizations ?? [],
+  };
+}
+
+export async function fetchAuthOrganizations(token: string): Promise<Organization[]> {
+  const payload = await fetchAuthMe(token);
+  return payload.organizations.filter((org) => !org.role || org.role === 'responsavel');
 }
 
 function mapChild(raw: Record<string, unknown>, organization: Organization): Child {
@@ -411,7 +506,20 @@ export async function fetchCirculars(): Promise<Announcement[]> {
 }
 
 export async function fetchPolls(): Promise<Poll[]> {
-  return asArray<Poll>(await apiRequest('/api/parent/polls'));
+  return asArray<Poll>(await apiRequest('/api/parent/polls')).map((poll) => {
+    const sourceOptions = poll.options ?? [];
+    const normalized = normalizePoll({ ...poll, options: sourceOptions });
+    return {
+      ...poll,
+      ...normalized,
+      options: normalized.options.map((option, index) => ({
+        ...sourceOptions[index],
+        ...option,
+        id: sourceOptions[index]?.id ?? String(index),
+        label: sourceOptions[index]?.label ?? '',
+      })),
+    };
+  });
 }
 
 export async function respondPoll(pollId: string, optionId: string, studentId?: string | null) {
@@ -487,9 +595,9 @@ export async function fetchBilling(): Promise<BillingPayload> {
   return apiRequest<BillingPayload>('/api/parent/billing');
 }
 
-export async function fetchMessages(studentId?: string | null): Promise<ChatMessage[]> {
+export async function fetchMessages(studentId?: string | null, markRead = false): Promise<ChatMessage[]> {
   try {
-    const rows = asArray<ChatMessage>(await apiRequest(parentMessagesPath(studentId)));
+    const rows = asArray<ChatMessage>(await apiRequest(parentMessagesPath(studentId, markRead)));
     return filterChatMessagesByStudent(rows, studentId);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return [];
@@ -497,11 +605,390 @@ export async function fetchMessages(studentId?: string | null): Promise<ChatMess
   }
 }
 
-export async function sendMessage(body: string, studentId?: string | null): Promise<ChatMessage | void> {
+export async function markParentMessagesRead(studentId: string): Promise<void> {
+  try {
+    await apiRequest('/api/parent/messages/mark-read', {
+      method: 'POST',
+      body: { student_id: studentId },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return;
+    throw error;
+  }
+}
+
+export async function sendMessage(
+  body: string,
+  studentId?: string | null,
+  attachment?: ChatAttachmentFields | null,
+): Promise<ChatMessage | void> {
   return apiRequest('/api/parent/messages', {
     method: 'POST',
-    body: parentMessageBody(body, studentId),
+    body: parentMessageBody(body, studentId, attachment),
   });
+}
+
+function mapUploadedAttachment(payload: unknown, fallback: {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+}): UploadedAttachment {
+  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  const path = String(record.attachment_path ?? record.path ?? record.key ?? '');
+  if (!path) throw new ApiError('O servidor não devolveu o caminho do anexo.', 500);
+  return {
+    attachment_path: path,
+    attachment_name: String(record.attachment_name ?? record.filename ?? fallback.filename),
+    attachment_mime_type: String(record.attachment_mime_type ?? record.mime_type ?? fallback.mimeType),
+    attachment_size_bytes: Number(record.attachment_size_bytes ?? record.size_bytes ?? fallback.sizeBytes) || fallback.sizeBytes,
+    attachment_url: typeof record.attachment_url === 'string' ? record.attachment_url : typeof record.url === 'string' ? record.url : null,
+  };
+}
+
+export async function uploadParentAttachment(input: {
+  studentId: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+  sizeBytes: number;
+}): Promise<UploadedAttachment> {
+  const payload = await apiRequest<unknown>('/api/parent/messages/attachments', {
+    method: 'POST',
+    body: {
+      student_id: input.studentId,
+      filename: input.filename,
+      mime_type: input.mimeType,
+      content_base64: input.contentBase64,
+    },
+  });
+  return mapUploadedAttachment(payload, input);
+}
+
+export async function uploadStaffAttachment(input: {
+  studentId: string;
+  guardianId: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+  sizeBytes: number;
+}): Promise<UploadedAttachment> {
+  const payload = await apiRequest<unknown>('/api/parent-messages/attachments', {
+    method: 'POST',
+    body: {
+      student_id: input.studentId,
+      guardian_id: input.guardianId,
+      filename: input.filename,
+      mime_type: input.mimeType,
+      content_base64: input.contentBase64,
+    },
+  });
+  return mapUploadedAttachment(payload, input);
+}
+
+export async function fetchMobileMe(token: string, organizationId?: string | null): Promise<MobileMeResponse> {
+  try {
+    const payload = await apiRequest<unknown>('/api/mobile/me', {
+      token,
+      organizationId: organizationId ?? null,
+    });
+    return normalizeMobileMe(payload);
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) {
+      throw error;
+    }
+  }
+
+  let authUser: { id: string; email: string | null } | null = null;
+  let authOrganizations: Organization[] = [];
+  try {
+    const auth = await fetchAuthMe(token);
+    authUser = auth.user;
+    authOrganizations = auth.organizations;
+  } catch {
+    authOrganizations = [];
+  }
+
+  let parentMe: ParentMe | null = null;
+  try {
+    parentMe = await fetchParentProfile(token);
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 403 && error.status !== 404 && error.status !== 400)) {
+      throw error;
+    }
+  }
+
+  const fallback = mobileMeFromAuthAndParent({
+    authUser,
+    authOrganizations,
+    parentMe,
+  });
+
+  if (!fallback.has_parent_access && fallback.staff_memberships.length === 0) {
+    throw new ApiError('Nenhuma escola vinculada a esta conta.', 403);
+  }
+  return fallback;
+}
+
+function asArrayPayload<T>(payload: unknown): T[] {
+  return asArray<T>(payload);
+}
+
+async function requestWithFallback<T>(primary: string, fallbacks: string[]): Promise<T> {
+  try {
+    return await apiRequest<T>(primary);
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  let lastError: unknown;
+  for (const path of fallbacks) {
+    try {
+      return await apiRequest<T>(path);
+    } catch (error) {
+      lastError = error;
+      if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new ApiError('Recurso indisponível.', 404);
+}
+
+export async function fetchStaffConversations(search?: string | null): Promise<StaffConversation[]> {
+  try {
+    const payload = await apiRequest<unknown>(staffConversationsPath(search));
+    if (payload && typeof payload === 'object' && Array.isArray((payload as { conversations?: unknown }).conversations)) {
+      return (payload as { conversations: StaffConversation[] }).conversations;
+    }
+    return asArrayPayload<StaffConversation>(payload);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function fetchStaffThread(studentId: string, guardianId: string): Promise<ChatMessage[]> {
+  const payload = await apiRequest<unknown>(staffThreadPath(studentId, guardianId));
+  if (payload && typeof payload === 'object' && Array.isArray((payload as { messages?: unknown }).messages)) {
+    return (payload as { messages: ChatMessage[] }).messages;
+  }
+  return asArrayPayload<ChatMessage>(payload);
+}
+
+export async function sendStaffMessage(
+  body: string,
+  studentId: string,
+  guardianId: string,
+  attachment?: ChatAttachmentFields | null,
+): Promise<ChatMessage | void> {
+  return apiRequest('/api/parent-messages', {
+    method: 'POST',
+    body: staffMessageBody(body, studentId, guardianId, attachment),
+  });
+}
+
+export async function fetchStaffClasses(): Promise<StaffClass[]> {
+  try {
+    const payload = await requestWithFallback<unknown>('/api/staff/classes', ['/api/entities/Class?sort=name&limit=200']);
+    return asArrayPayload<Record<string, unknown>>(payload).map((row) => ({
+      id: String(row.id ?? ''),
+      name: String(row.name ?? 'Turma'),
+      grade: (row.grade as string | null) ?? null,
+    })).filter((row) => row.id);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function fetchStaffStudents(classId?: string | null): Promise<StaffStudent[]> {
+  const query = classId ? `?class_id=${encodeURIComponent(classId)}` : '';
+  try {
+    const payload = await apiRequest<unknown>(`/api/staff/students${query}`);
+    return asArrayPayload<Record<string, unknown>>(payload).map((row) => ({
+      id: String(row.id ?? row.student_id ?? ''),
+      name: String(row.name ?? row.student_name ?? 'Aluno'),
+      class_id: (row.class_id as string | null) ?? classId ?? null,
+      class_name: (row.class_name as string | null) ?? null,
+      photo_url: (row.photo_url as string | null) ?? null,
+    })).filter((row) => row.id);
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+
+  if (!classId) return [];
+  const [enrollments, students] = await Promise.all([
+    apiRequest<unknown>(`/api/entities/ClassEnrollment?class_id=${encodeURIComponent(classId)}&status=ativo`).catch(() => []),
+    apiRequest<unknown>('/api/entities/Student?status=ativo&limit=500').catch(() => []),
+  ]);
+  const names = new Map(
+    asArrayPayload<Record<string, unknown>>(students).map((row) => [String(row.id ?? ''), String(row.name ?? 'Aluno')]),
+  );
+  return asArrayPayload<Record<string, unknown>>(enrollments)
+    .map((row) => {
+      const id = String(row.student_id ?? '');
+      return {
+        id,
+        name: names.get(id) || 'Aluno',
+        class_id: classId,
+        class_name: null,
+        photo_url: null,
+      };
+    })
+    .filter((row) => row.id)
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+export async function fetchStaffDailyAgenda(classId: string, date: string): Promise<DailyAgendaEntry[]> {
+  const query = `class_id=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`;
+  try {
+    return asArrayPayload<DailyAgendaEntry>(
+      await requestWithFallback(`/api/staff/daily-agenda?${query}`, [`/api/academic/daily-agenda?${query}`]),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function saveStaffDailyAgenda(input: {
+  student_id: string;
+  class_id: string;
+  recorded_date: string;
+  feeding?: string | null;
+  sleep?: string | null;
+  hygiene?: string | null;
+  parent_note?: string | null;
+}): Promise<DailyAgendaEntry> {
+  try {
+    return await apiRequest<DailyAgendaEntry>('/api/staff/daily-agenda', { method: 'POST', body: input });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  return apiRequest<DailyAgendaEntry>('/api/academic/daily-agenda', { method: 'POST', body: input });
+}
+
+export async function fetchStaffAttendance(classId: string, date: string): Promise<StaffAttendanceRow[]> {
+  const query = `class_id=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`;
+  try {
+    return asArrayPayload<StaffAttendanceRow>(
+      await requestWithFallback(`/api/staff/attendance?${query}`, [
+        `/api/entities/AttendanceRecord?class_id=${encodeURIComponent(classId)}&recorded_date=${encodeURIComponent(date)}`,
+      ]),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function saveStaffAttendance(input: {
+  class_id: string;
+  date: string;
+  records: { student_id: string; status: string; id?: string | null }[];
+}): Promise<void> {
+  try {
+    await apiRequest('/api/staff/attendance', { method: 'POST', body: input });
+    return;
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+
+  for (const record of input.records) {
+    if (record.id) {
+      await apiRequest(`/api/entities/AttendanceRecord/${record.id}`, {
+        method: 'PATCH',
+        body: { status: record.status },
+      }).catch(async (error) => {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+          await apiRequest('/api/entities/AttendanceRecord', {
+            method: 'POST',
+            body: {
+              class_id: input.class_id,
+              student_id: record.student_id,
+              recorded_date: input.date,
+              status: record.status,
+            },
+          });
+          return;
+        }
+        throw error;
+      });
+    } else {
+      await apiRequest('/api/entities/AttendanceRecord', {
+        method: 'POST',
+        body: {
+          class_id: input.class_id,
+          student_id: record.student_id,
+          recorded_date: input.date,
+          status: record.status,
+        },
+      });
+    }
+  }
+}
+
+export async function fetchStaffOccurrences(filters?: { classId?: string | null; studentId?: string | null }): Promise<StaffOccurrence[]> {
+  const query = new URLSearchParams();
+  if (filters?.classId) query.set('class_id', filters.classId);
+  if (filters?.studentId) query.set('student_id', filters.studentId);
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const fallbackQuery = new URLSearchParams();
+  if (filters?.classId) fallbackQuery.set('class_id', filters.classId);
+  if (filters?.studentId) fallbackQuery.set('student_id', filters.studentId);
+  fallbackQuery.set('sort', '-occurred_at');
+  try {
+    return asArrayPayload<StaffOccurrence>(
+      await requestWithFallback(`/api/staff/occurrences${suffix}`, [`/api/entities/Occurrence?${fallbackQuery.toString()}`]),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function createStaffOccurrence(input: {
+  class_id: string;
+  student_id: string;
+  type: string;
+  title: string;
+  description?: string | null;
+  occurred_at?: string | null;
+}): Promise<StaffOccurrence> {
+  try {
+    return await apiRequest<StaffOccurrence>('/api/staff/occurrences', { method: 'POST', body: input });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  return apiRequest<StaffOccurrence>('/api/entities/Occurrence', {
+    method: 'POST',
+    body: {
+      ...input,
+      visible_to_guardian: true,
+    },
+  });
+}
+
+export async function fetchStaffAnnouncements(): Promise<Announcement[]> {
+  try {
+    return asArrayPayload<Announcement>(
+      await requestWithFallback('/api/staff/announcements', ['/api/entities/Announcement?sort=-created_at&limit=100']),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
+    throw error;
+  }
+}
+
+export async function createStaffAnnouncement(input: {
+  title: string;
+  body: string;
+  audience: 'all' | 'parents' | 'class';
+  class_id?: string | null;
+}): Promise<Announcement> {
+  try {
+    return await apiRequest<Announcement>('/api/staff/announcements', { method: 'POST', body: input });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  return apiRequest<Announcement>('/api/entities/Announcement', { method: 'POST', body: input });
 }
 
 export async function registerPushToken(token: string, platform: string): Promise<void> {

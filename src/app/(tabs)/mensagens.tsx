@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ChatThread } from '@/components/ChatThread';
 import { ChildHeader } from '@/components/ChildHeader';
-import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton, Segmented } from '@/components/ui';
+import { Card, EmptyState, IconBadge, LoadingBlock, Segmented } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
-import { isGuardianChatMessage } from '@/lib/chat';
+import { useConversationRefresh } from '@/hooks/useConversationRefresh';
 import { formatDateBR } from '@/lib/format';
 import { pollOptionPercent } from '@/lib/polls';
 import {
@@ -14,17 +15,20 @@ import {
   fetchMessages,
   fetchPolls,
   markFeedRead,
+  markParentMessagesRead,
   respondPoll,
   sendMessage,
+  uploadParentAttachment,
   type Announcement,
   type ChatMessage,
   type Poll,
 } from '@/services/api';
+import { pickChatDocument, pickChatImage, type PickedAttachment } from '@/services/attachments';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function MessagesScreen() {
   const { colors } = useAppTheme();
-  const { canChat, activeChild, activeOrganization } = useAppState();
+  const { canChat, activeChild, activeOrganization, token, contextEpoch } = useAppState();
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
   const [tab, setTab] = useState<'comunicados' | 'chat'>('comunicados');
@@ -33,42 +37,51 @@ export default function MessagesScreen() {
   const [polls, setPolls] = useState<Poll[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState<PickedAttachment | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setAnnouncements([]);
-    setCirculars([]);
-    setPolls([]);
-    setMessages([]);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+      setAnnouncements([]);
+      setCirculars([]);
+      setPolls([]);
+      setMessages([]);
+    }
     try {
       if (!organizationId && !studentId) return;
       const [anns, circs, pollRows, chat] = await Promise.all([
         fetchAnnouncements().catch(() => []),
         fetchCirculars().catch(() => []),
         fetchPolls().catch(() => []),
-        fetchMessages(studentId).catch(() => []),
+        fetchMessages(studentId, tab === 'chat').catch(() => []),
       ]);
       setAnnouncements(anns);
       setCirculars(circs);
       setPolls(pollRows);
       setMessages(chat);
+      if (tab === 'chat' && studentId) {
+        await markParentMessagesRead(studentId).catch(() => undefined);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível carregar as mensagens.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Não foi possível carregar as mensagens.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [organizationId, studentId]);
+  }, [organizationId, studentId, tab]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void load();
     }, 0);
     return () => clearTimeout(timer);
-  }, [load]);
+  }, [load, contextEpoch]);
+
+  useConversationRefresh(() => load(true), tab === 'chat' && Boolean(studentId));
 
   const openAnnouncement = async (item: Announcement, kind: 'announcement' | 'circular') => {
     setOpenId(item.id);
@@ -89,14 +102,40 @@ export default function MessagesScreen() {
     }
   };
 
-  const submitChat = async () => {
-    if (!draft.trim() || !canChat) return;
+  const attach = async (kind: 'library' | 'camera' | 'document') => {
     try {
-      await sendMessage(draft.trim(), studentId);
+      const picked =
+        kind === 'document' ? await pickChatDocument() : await pickChatImage(kind);
+      if (picked) setPending(picked);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível anexar o arquivo.');
+    }
+  };
+
+  const submitChat = async () => {
+    if (!canChat || !studentId) return;
+    if (!draft.trim() && !pending) return;
+    setSending(true);
+    setError(null);
+    try {
+      let attachment = null;
+      if (pending) {
+        attachment = await uploadParentAttachment({
+          studentId,
+          filename: pending.filename,
+          mimeType: pending.mimeType,
+          contentBase64: pending.contentBase64,
+          sizeBytes: pending.sizeBytes,
+        });
+      }
+      await sendMessage(draft.trim(), studentId, attachment);
       setDraft('');
-      setMessages(await fetchMessages(studentId));
+      setPending(null);
+      setMessages(await fetchMessages(studentId, true));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -133,7 +172,7 @@ export default function MessagesScreen() {
                   <Text style={{ color: colors.foreground, fontWeight: '600', marginBottom: 8 }}>{poll.title}</Text>
                   {poll.options.map((option) => {
                     const selected = chosen === option.id;
-                    const percent = pollOptionPercent(option, poll.options);
+                    const percent = pollOptionPercent(option, poll.options, poll.total_votes);
                     return (
                       <Pressable
                         key={option.id}
@@ -187,58 +226,23 @@ export default function MessagesScreen() {
           </ScrollView>
         ) : (
           <View style={{ flex: 1, paddingTop: 14 }}>
-            <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
-              {messages.length === 0 ? <EmptyState title="Nenhuma conversa ainda" detail="Quando a escola responder, as mensagens aparecem aqui." /> : null}
-              {messages.map((message) => {
-                const mine = isGuardianChatMessage(message);
-                return (
-                  <View
-                    key={message.id}
-                    style={{
-                      alignSelf: mine ? 'flex-end' : 'flex-start',
-                      backgroundColor: mine ? colors.primary : colors.card,
-                      borderRadius: 14,
-                      padding: 12,
-                      maxWidth: '86%',
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                    }}
-                  >
-                    <Text style={{ color: mine ? colors.primaryForeground : colors.foreground }}>{message.body}</Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
-            {canChat ? (
-              <View style={{ flexDirection: 'row', gap: 8, paddingBottom: 12 }}>
-                <TextInput
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder="Escrever para a escola"
-                  placeholderTextColor={colors.input}
-                  style={{
-                    flex: 1,
-                    height: 48,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    borderRadius: 14,
-                    paddingHorizontal: 12,
-                    color: colors.foreground,
-                    backgroundColor: colors.card,
-                  }}
-                />
-                <View style={{ width: 110 }}>
-                  <PrimaryButton label="Enviar" onPress={submitChat} />
-                </View>
-              </View>
-            ) : (
-              <Card style={{ marginBottom: 12 }}>
-                <Text style={{ color: colors.foreground, fontWeight: '700' }}>Envio de mensagens desativado</Text>
-                <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>
-                  A escola não habilitou o recebimento de mensagens para este vínculo. Fale com a secretaria se precisar desse acesso.
-                </Text>
-              </Card>
-            )}
+            <ChatThread
+              mode="parent"
+              messages={messages}
+              draft={draft}
+              onDraftChange={setDraft}
+              onSend={() => void submitChat()}
+              canSend={canChat}
+              sending={sending}
+              pendingAttachment={pending}
+              onPickImage={() => void attach('library')}
+              onPickCamera={() => void attach('camera')}
+              onPickDocument={() => void attach('document')}
+              onClearAttachment={() => setPending(null)}
+              placeholder="Escrever para a escola"
+              token={token}
+              organizationId={organizationId}
+            />
           </View>
         )}
       </View>

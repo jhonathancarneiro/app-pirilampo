@@ -1,10 +1,12 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type AppMode = 'parent' | 'staff';
 
 export type SessionSnapshot = {
   token: string | null;
   organizationId: string | null;
   studentId: string | null;
   theme: ThemePreference;
+  mode: AppMode | null;
 };
 
 export const SESSION_KEYS = {
@@ -13,6 +15,7 @@ export const SESSION_KEYS = {
   studentId: 'pirilampo.session.student',
   theme: 'pirilampo.session.theme',
   pushToken: 'pirilampo.session.pushToken',
+  mode: 'pirilampo.session.mode',
 } as const;
 
 export function emptySession(): SessionSnapshot {
@@ -21,12 +24,18 @@ export function emptySession(): SessionSnapshot {
     organizationId: null,
     studentId: null,
     theme: 'system',
+    mode: null,
   };
 }
 
 export function parseThemePreference(value: string | null | undefined): ThemePreference {
   if (value === 'light' || value === 'dark' || value === 'system') return value;
   return 'system';
+}
+
+export function parseAppMode(value: string | null | undefined): AppMode | null {
+  if (value === 'parent' || value === 'staff') return value;
+  return null;
 }
 
 export function resolveColorScheme(

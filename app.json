@@ -41,6 +41,14 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O aplicativo acessa suas fotos para enviar imagens no chat com a escola.",
+          "cameraPermission": "O aplicativo usa a câmera para enviar fotos no chat com a escola."
+        }
+      ],
+      "expo-document-picker",
       "expo-font",
       [
         "expo-notifications",

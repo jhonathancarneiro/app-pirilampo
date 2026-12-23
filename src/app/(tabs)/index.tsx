@@ -24,7 +24,7 @@ import type { IconBadgeKey } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const { colors } = useAppTheme();
-  const { profile, activeChild, canFinance, unread } = useAppState();
+  const { profile, activeChild, canFinance, unread, contextEpoch } = useAppState();
   const [agenda, setAgenda] = useState<DailyAgendaEntry | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -62,7 +62,7 @@ export default function HomeScreen() {
       void load();
     }, 0);
     return () => clearTimeout(timer);
-  }, [load]);
+  }, [load, contextEpoch]);
 
   const actions = homeQuickActions(canFinance);
   const unreadMessages = (unread?.announcements ?? 0) + (unread?.circulars ?? 0) + (unread?.polls ?? 0);

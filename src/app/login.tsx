@@ -57,17 +57,17 @@ export default function LoginScreen() {
               <GraduationCap color={colors.primaryForeground} size={30} />
             </View>
             <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '700', letterSpacing: 1.4 }}>
-              PIRILAMPO FAMÍLIA
+              PIRILAMPO
             </Text>
             <Text style={{ color: colors.foreground, fontSize: 24, fontWeight: '800', marginTop: 4 }}>Bem-vindo de volta</Text>
             <Text style={{ color: colors.mutedForeground, fontSize: 13.5, marginTop: 6, textAlign: 'center', lineHeight: 20 }}>
-              Acompanhe o dia a dia, os recados, o boletim e as mensalidades dos seus filhos.
+              Entre com a conta da escola. O aplicativo abre no Modo Pais ou no Modo Equipe, conforme o seu vínculo.
             </Text>
           </View>
 
           <Card style={{ padding: 20 }}>
             <Field
-              label="E-mail cadastrado na escola"
+              label="E-mail cadastrado"
               autoCapitalize="none"
               keyboardType="email-address"
               autoComplete="email"

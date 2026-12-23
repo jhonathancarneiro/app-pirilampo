@@ -14,7 +14,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function FinanceScreen() {
   const { colors } = useAppTheme();
-  const { canFinance, activeChild, activeOrganization } = useAppState();
+  const { canFinance, activeChild, activeOrganization, contextEpoch } = useAppState();
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
   const [items, setItems] = useState<BillingItem[]>([]);
@@ -50,7 +50,7 @@ export default function FinanceScreen() {
       void load();
     }, 0);
     return () => clearTimeout(timer);
-  }, [canFinance, load]);
+  }, [canFinance, load, contextEpoch]);
 
   const visible = useMemo(() => filterBilling(items, filter), [items, filter]);
   const openCount = filterBilling(items, 'open').length;
