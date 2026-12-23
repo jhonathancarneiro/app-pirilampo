@@ -33,6 +33,14 @@ import {
   staffPushTokenPayload,
 } from '@/lib/push-token-paths';
 import { parseStaffClassesPayload } from '@/lib/staff-classes';
+import {
+  buildTeamMemberAccessPayload,
+  parseTeamMembersAccessPayload,
+  teamMemberAccessPath,
+  type TeamMemberAccess,
+  type TeamMemberAccessUpdate,
+  type TeamMembersAccessResult,
+} from '@/lib/team-access';
 
 export class ApiError extends Error {
   status: number;
@@ -226,6 +234,7 @@ export type StaffAttendanceRow = {
 };
 
 export type { StaffChatFilters, StaffContact, TeamTeacher };
+export type { TeamMemberAccess, TeamMemberAccessUpdate, TeamMembersAccessResult };
 
 export type StaffOccurrence = {
   id: string;
@@ -926,6 +935,32 @@ export async function fetchTeamTeachers(): Promise<TeamTeacher[]> {
     }
     throw error;
   }
+}
+
+export async function fetchTeamMembersAccess(): Promise<TeamMembersAccessResult> {
+  try {
+    const payload = await apiRequest<unknown>('/api/team/members/access');
+    return { available: true, members: parseTeamMembersAccessPayload(payload) };
+  } catch (error) {
+    rethrowIfStaffAccessBlock(error);
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return { available: false, members: [] };
+    }
+    throw error;
+  }
+}
+
+export async function updateTeamMemberAccess(
+  userId: string,
+  input: TeamMemberAccessUpdate,
+): Promise<TeamMemberAccess | void> {
+  const payload = await apiRequest<unknown>(teamMemberAccessPath(userId), {
+    method: 'PUT',
+    body: buildTeamMemberAccessPayload(input),
+  });
+  if (!payload) return;
+  const parsed = parseTeamMembersAccessPayload({ members: [payload] });
+  return parsed[0];
 }
 
 export async function saveStaffAttendance(input: {

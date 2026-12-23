@@ -100,6 +100,13 @@ export function canViewAllConversations(
   return permissions?.can_view_all_conversations === true;
 }
 
+export function canManageTeamAccess(
+  permissions: StaffPermissions | null | undefined,
+  role?: string | null,
+): boolean {
+  return canViewAllConversations(permissions, role);
+}
+
 export function staffRoleLabel(role: string | null | undefined): string {
   if (isStaffRole(role)) return STAFF_ROLE_LABELS[role];
   return 'Equipe';

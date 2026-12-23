@@ -31,6 +31,7 @@ import {
 } from '@/lib/staff-access';
 import {
   canSendStaffMessages,
+  canManageTeamAccess,
   canViewAllConversations,
   type StaffPermissions,
 } from '@/lib/staff-permissions';
@@ -74,6 +75,7 @@ type AppStateValue = {
   canChat: boolean;
   canSendMessages: boolean;
   canViewAllConversations: boolean;
+  canManageTeamAccess: boolean;
   canSwitchProfile: boolean;
   canSwitchContext: boolean;
   unread: UnreadCounts | null;
@@ -165,6 +167,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const canSendMessages = mode === 'staff' ? canSendStaffMessages(staffPermissions) : canChat;
   const canViewAllConversationsFlag =
     mode === 'staff' && canViewAllConversations(staffPermissions, staffMembership?.role);
+  const canManageTeamAccessFlag =
+    mode === 'staff' && canManageTeamAccess(staffPermissions, staffMembership?.role);
   const canSwitchProfile = canSwitchMode(mobileMe);
   const canSwitchContext = canSwitchSchoolOrMode(mobileMe);
 
@@ -439,6 +443,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       canChat,
       canSendMessages,
       canViewAllConversations: canViewAllConversationsFlag,
+      canManageTeamAccess: canManageTeamAccessFlag,
       canSwitchProfile,
       canSwitchContext,
       unread,
@@ -473,6 +478,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       canChat,
       canSendMessages,
       canViewAllConversationsFlag,
+      canManageTeamAccessFlag,
       canSwitchProfile,
       canSwitchContext,
       unread,

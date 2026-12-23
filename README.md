@@ -85,6 +85,8 @@ No Modo Pais o token Expo vai para `POST /api/parent/push-tokens`. No Modo Equip
 
 O Modo Equipe respeita `staff_memberships[].access` de `GET /api/mobile/me`. Sem o campo `access` (backend antigo) o acesso segue liberado. Com `allowed_now=false` ou `403 outside_access_window`, o app mostra **Fora do seu horário de acesso** e o próximo horário em America/Sao_Paulo. `403 access_disabled` mostra que o acesso está desativado. A decisão é sempre do servidor. Owner e admin entram sem restrição de faixa.
 
+Owner e admin configuram a equipe em **Equipe e horários**: `GET /api/team/members/access` e `PUT /api/team/members/:userId/access`. Owner/admin aparecem como **Sempre liberado** e não são editáveis. Sem faixas, o acesso vale a qualquer hora. Se o backend ainda não tiver o endpoint (404), a tela mostra um aviso amigável.
+
 Sem `can_receive_messages` a aba Chat some. Sem `can_send_messages` o envio fica desligado. Owner/admin (`can_view_all_conversations`) veem todas as conversas, com filtro de professor (`GET /api/team/teachers`) e de turma (`GET /api/staff/classes`). No fio da equipe, cada mensagem da escola mostra `sender_staff_name` ou **Escola**. Pais com filhos em várias escolas usam o guardian da escola ativa. A preferência de push **Mensagens do chat** vai em `GET/PUT /api/parent/push-preferences`.
 
 ## Tema

@@ -85,6 +85,8 @@ function Gate({
         <Stack.Screen name="(staff)" />
         <Stack.Screen name="staff/thread" />
         <Stack.Screen name="staff/blocked" />
+        <Stack.Screen name="staff/equipe" />
+        <Stack.Screen name="staff/equipe-membro" />
         <Stack.Screen name="perfil" />
       </Stack>
     </>

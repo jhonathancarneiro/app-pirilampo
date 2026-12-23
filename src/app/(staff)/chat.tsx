@@ -185,8 +185,11 @@ export default function StaffChatListScreen() {
         ) : (
           <>
             {canViewAllConversations ? (
-              <Card style={{ marginBottom: 12 }}>
+              <Card style={{ marginBottom: 12, gap: 10 }}>
                 <Text style={{ color: colors.foreground, fontWeight: '700' }}>{PRIVACY_NOTICE}</Text>
+                <Pressable onPress={() => router.push('/staff/equipe')}>
+                  <Text style={{ color: colors.primary, fontWeight: '700' }}>Equipe e horários</Text>
+                </Pressable>
               </Card>
             ) : null}
             <PrimaryButton label="Nova conversa" onPress={() => void openComposer()} />
