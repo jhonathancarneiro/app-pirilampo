@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChatThread } from '@/components/ChatThread';
 import { ChildHeader } from '@/components/ChildHeader';
 import { Card, EmptyState, IconBadge, LoadingBlock, Segmented } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { useChatInboxRefresh } from '@/hooks/useChatInboxRefresh';
 import { useConversationRefresh } from '@/hooks/useConversationRefresh';
+import { runPullToRefresh } from '@/lib/conversationRefresh';
 import { formatDateBR } from '@/lib/format';
 import { pollOptionPercent } from '@/lib/polls';
 import {
@@ -28,10 +31,17 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function MessagesScreen() {
   const { colors } = useAppTheme();
-  const { canChat, activeChild, activeOrganization, token, contextEpoch } = useAppState();
+  const router = useRouter();
+  const { canChat, activeChild, activeOrganization, token, contextEpoch, profile } = useAppState();
+  const params = useLocalSearchParams<{ tab?: string | string[] }>();
+  const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
-  const [tab, setTab] = useState<'comunicados' | 'chat'>('comunicados');
+  const guardianId = profile?.guardian.id ?? null;
+  const [tabState, setTabState] = useState<'comunicados' | 'chat'>('comunicados');
+  const tab = requestedTab === 'chat' || requestedTab === 'comunicados' ? requestedTab : tabState;
+  const [refreshing, setRefreshing] = useState(false);
+
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [circulars, setCirculars] = useState<Announcement[]>([]);
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -42,6 +52,11 @@ export default function MessagesScreen() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const setTab = (next: 'comunicados' | 'chat') => {
+    setTabState(next);
+    router.setParams({ tab: next });
+  };
 
   const load = useCallback(async (silent = false) => {
     if (!silent) {
@@ -81,7 +96,20 @@ export default function MessagesScreen() {
     return () => clearTimeout(timer);
   }, [load, contextEpoch]);
 
-  useConversationRefresh(() => load(true), tab === 'chat' && Boolean(studentId));
+  const openConversation = useMemo(
+    () =>
+      organizationId && studentId
+        ? { organizationId, studentId, guardianId, mode: 'parent' as const }
+        : null,
+    [organizationId, studentId, guardianId],
+  );
+
+  useConversationRefresh(() => load(true), tab === 'chat' && Boolean(studentId), openConversation);
+  useChatInboxRefresh(() => load(true), Boolean(organizationId || studentId));
+
+  const onPullRefresh = () => {
+    void runPullToRefresh(() => load(true), setRefreshing);
+  };
 
   const openAnnouncement = async (item: Announcement, kind: 'announcement' | 'circular') => {
     setOpenId(item.id);
@@ -155,7 +183,10 @@ export default function MessagesScreen() {
         {error ? <Text style={{ color: colors.destructive, marginTop: 8 }}>{error}</Text> : null}
 
         {tab === 'comunicados' ? (
-          <ScrollView contentContainerStyle={{ paddingVertical: 14, gap: 12, paddingBottom: 28 }}>
+          <ScrollView
+            contentContainerStyle={{ paddingVertical: 14, gap: 12, paddingBottom: 28 }}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} />}
+          >
             {polls.map((poll) => {
               const chosen = poll.my_responses?.[0]?.option_id;
               return (
@@ -242,6 +273,8 @@ export default function MessagesScreen() {
               placeholder="Escrever para a escola"
               token={token}
               organizationId={organizationId}
+              refreshing={refreshing}
+              onRefresh={onPullRefresh}
             />
           </View>
         )}

@@ -12,6 +12,7 @@ import {
 import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono';
 import { View } from 'react-native';
 
+import { ChatPushBridge } from '@/components/ChatPushBridge';
 import { AppStateProvider, useAppState } from '@/context/AppState';
 import { firstAllowedStaffTab, staffTabHref } from '@/lib/staff-tabs';
 import { ThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
@@ -68,6 +69,7 @@ function Gate({
   return (
     <>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <ChatPushBridge />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Screen name="login" />
         <Stack.Screen name="(tabs)" />

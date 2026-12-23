@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChildHeader } from '@/components/ChildHeader';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { useChatInboxRefresh } from '@/hooks/useChatInboxRefresh';
 import { filterStaffContacts, filterStaffConversations, type StaffContact } from '@/lib/chat';
+import { runPullToRefresh } from '@/lib/conversationRefresh';
 import { formatDateTimeBR } from '@/lib/format';
 import { fetchStaffContacts, fetchStaffConversations, type StaffConversation } from '@/services/api';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -25,18 +27,21 @@ export default function StaffChatListScreen() {
   const [contactQuery, setContactQuery] = useState('');
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setRows([]);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+      setRows([]);
+    }
     try {
       if (!organizationId) return;
       setRows(await fetchStaffConversations());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar as conversas.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [organizationId]);
 
@@ -46,6 +51,12 @@ export default function StaffChatListScreen() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load, contextEpoch]);
+
+  useChatInboxRefresh(() => load(true), Boolean(organizationId) && staffPermissions?.can_chat !== false);
+
+  const onPullRefresh = () => {
+    void runPullToRefresh(() => load(true), setRefreshing);
+  };
 
   const visible = useMemo(() => filterStaffConversations(rows, query), [rows, query]);
   const visibleContacts = useMemo(() => filterStaffContacts(contacts, contactQuery), [contacts, contactQuery]);
@@ -111,7 +122,10 @@ export default function StaffChatListScreen() {
             />
             {loading ? <LoadingBlock /> : null}
             {error ? <Text style={{ color: colors.destructive }}>{error}</Text> : null}
-            <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 28 }}>
+            <ScrollView
+              contentContainerStyle={{ gap: 10, paddingBottom: 28 }}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} />}
+            >
               {visible.map((item) => (
                 <Pressable
                   key={`${item.guardian_id}:${item.student_id}`}
