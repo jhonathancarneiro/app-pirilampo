@@ -20,6 +20,11 @@ import {
 import { mergeOrganization, organizationFromParentMe } from '@/lib/parent-org';
 import { normalizePoll } from '@/lib/polls';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
+import {
+  isIgnorablePushTokenStatus,
+  PUSH_TOKEN_REGISTER_PATHS,
+  PUSH_TOKEN_UNREGISTER_PATHS,
+} from '@/lib/push-token-paths';
 import { parseStaffClassesPayload } from '@/lib/staff-classes';
 
 export class ApiError extends Error {
@@ -963,30 +968,33 @@ export async function createStaffAnnouncement(input: {
   return apiRequest<Announcement>('/api/entities/Announcement', { method: 'POST', body: input });
 }
 
-export async function registerPushToken(token: string, platform: string): Promise<void> {
-  const body = { token, expo_push_token: token, platform };
+async function postPushToken(path: string, body: unknown): Promise<'ok' | 'skip'> {
   try {
-    await apiRequest('/api/parent/push-tokens', { method: 'POST', body });
+    await apiRequest(path, { method: 'POST', body });
+    return 'ok';
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      try {
-        await apiRequest('/api/parent/push-token', { method: 'POST', body });
-      } catch (inner) {
-        if (inner instanceof ApiError && inner.status === 404) return;
-        throw inner;
-      }
-      return;
-    }
+    if (error instanceof ApiError && isIgnorablePushTokenStatus(error.status)) return 'skip';
     throw error;
   }
 }
 
+export async function registerPushToken(token: string, platform: string): Promise<void> {
+  const body = { token, expo_push_token: token, platform };
+  for (const path of PUSH_TOKEN_REGISTER_PATHS) {
+    if ((await postPushToken(path, body)) === 'ok') return;
+  }
+}
+
 export async function unregisterPushToken(token: string): Promise<void> {
-  try {
-    await apiRequest('/api/parent/push-tokens', { method: 'DELETE', body: { token, expo_push_token: token } });
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return;
-    throw error;
+  const body = { token, expo_push_token: token };
+  for (const path of PUSH_TOKEN_UNREGISTER_PATHS) {
+    try {
+      await apiRequest(path, { method: 'DELETE', body });
+      return;
+    } catch (error) {
+      if (error instanceof ApiError && isIgnorablePushTokenStatus(error.status)) continue;
+      throw error;
+    }
   }
 }
 

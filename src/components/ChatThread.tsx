@@ -3,6 +3,7 @@ import {
   Image,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   Text,
   TextInput,
@@ -36,6 +37,8 @@ export function ChatThread({
   placeholder,
   token,
   organizationId,
+  refreshing,
+  onRefresh,
 }: {
   mode: AppMode;
   messages: ChatMessage[];
@@ -52,6 +55,8 @@ export function ChatThread({
   placeholder: string;
   token?: string | null;
   organizationId?: string | null;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }) {
   const { colors } = useAppTheme();
   const [preview, setPreview] = useState<string | null>(null);
@@ -61,7 +66,15 @@ export function ChatThread({
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: 16, flexGrow: 1 }}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} />
+          ) : undefined
+        }
+      >
         {ordered.length === 0 ? (
           <EmptyState
             title="Nenhuma conversa ainda"

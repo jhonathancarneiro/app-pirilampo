@@ -242,20 +242,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return undefined;
   }, [token, organizationId, studentId, mode, refreshUnread]);
 
+  useEffect(() => {
+    if (!ready || !token || !organizationId) return undefined;
+    const timer = setTimeout(() => {
+      void registerForPush(organizationId).catch(() => undefined);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [ready, token, organizationId, mode]);
+
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
     const nextToken = await apiLogin(email.trim(), password);
     await saveToken(nextToken);
     setToken(nextToken);
     setApiSession(nextToken, null);
-    const { organizationId: orgId, mode: nextMode } = await applySession(nextToken);
-    if (nextMode === 'parent') {
-      try {
-        await registerForPush(orgId ?? null);
-      } catch {
-        // Push é complementar; o login segue mesmo sem token.
-      }
-    }
+    await applySession(nextToken);
   }, [applySession]);
 
   const logout = useCallback(async () => {

@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 
+import { chatNotificationBehavior, getOpenConversation, notificationData } from '@/lib/chatPush';
 import { resolveExpoProjectId } from '@/lib/project-id';
 import { registerPushToken, unregisterPushToken } from '@/services/api';
 import { loadPushToken, savePushToken } from '@/services/session';
@@ -10,12 +11,8 @@ import { secureDelete } from '@/services/secure-storage';
 import { SESSION_KEYS } from '@/lib/session-model';
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: false,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) =>
+    chatNotificationBehavior(notificationData(notification), getOpenConversation()),
 });
 
 function projectId(): string | undefined {

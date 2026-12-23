@@ -79,6 +79,8 @@ A escola ativa vai no header `X-Organization-Id`. A sessão (token, modo, escola
 
 No chat dos pais o app marca as mensagens como lidas e **não** mostra “Visualizado”. No Modo Equipe, mensagens da escola exibem **Visualizado às HH:mm** quando `read_by_parent_at` estiver preenchido. Anexos têm limite de **3 MB** no cliente. A aba Chat da equipe tem **Nova conversa** para iniciar o fio com um responsável ainda sem histórico.
 
+A conversa aberta **não** faz polling. Ela recarrega ao abrir, ao voltar do segundo plano, ao puxar para atualizar e quando chega um push `chat_message`. Com a conversa em foco, o banner dessa mesma conversa fica oculto. Enquanto o `projectId` do EAS e o FCM não estiverem configurados, o gesto de puxar para atualizar cobre a lista da equipe, a aba Mensagens dos pais e o fio aberto.
+
 ## Tema
 
 O app respeita o tema do sistema e permite escolha manual no Perfil, usando os tokens:

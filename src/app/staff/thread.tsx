@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChatThread } from '@/components/ChatThread';
 import { useAppState } from '@/context/AppState';
 import { useConversationRefresh } from '@/hooks/useConversationRefresh';
+import { runPullToRefresh } from '@/lib/conversationRefresh';
 import {
   fetchStaffThread,
   sendStaffMessage,
@@ -27,10 +28,12 @@ export default function StaffThreadScreen() {
   const studentId = Array.isArray(params.student_id) ? params.student_id[0] : params.student_id;
   const guardianId = Array.isArray(params.guardian_id) ? params.guardian_id[0] : params.guardian_id;
   const { token, activeOrganization, canChat } = useAppState();
+  const organizationId = activeOrganization?.id ?? null;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<PickedAttachment | null>(null);
   const [sending, setSending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -42,7 +45,24 @@ export default function StaffThreadScreen() {
     }
   }, [studentId, guardianId]);
 
-  useConversationRefresh(load, Boolean(studentId && guardianId));
+  const openConversation = useMemo(
+    () =>
+      studentId && guardianId && organizationId
+        ? {
+            organizationId,
+            studentId,
+            guardianId,
+            mode: 'staff' as const,
+          }
+        : null,
+    [studentId, guardianId, organizationId],
+  );
+
+  useConversationRefresh(load, Boolean(studentId && guardianId), openConversation);
+
+  const onPullRefresh = () => {
+    void runPullToRefresh(load, setRefreshing);
+  };
 
   const attach = async (kind: 'library' | 'camera' | 'document') => {
     try {
@@ -114,6 +134,8 @@ export default function StaffThreadScreen() {
           placeholder="Escrever para a família"
           token={token}
           organizationId={activeOrganization?.id}
+          refreshing={refreshing}
+          onRefresh={onPullRefresh}
         />
       </View>
     </SafeAreaView>
