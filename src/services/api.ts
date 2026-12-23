@@ -22,8 +22,9 @@ import { normalizePoll } from '@/lib/polls';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
 import {
   isIgnorablePushTokenStatus,
-  PUSH_TOKEN_REGISTER_PATHS,
-  PUSH_TOKEN_UNREGISTER_PATHS,
+  PARENT_PUSH_TOKEN_REGISTER_PATHS,
+  STAFF_PUSH_TOKEN_PATHS,
+  staffPushTokenPayload,
 } from '@/lib/push-token-paths';
 import { parseStaffClassesPayload } from '@/lib/staff-classes';
 
@@ -968,9 +969,14 @@ export async function createStaffAnnouncement(input: {
   return apiRequest<Announcement>('/api/entities/Announcement', { method: 'POST', body: input });
 }
 
-async function postPushToken(path: string, body: unknown): Promise<'ok' | 'skip'> {
+async function requestPushToken(
+  path: string,
+  method: 'POST' | 'DELETE',
+  body: unknown,
+  organizationId?: string | null,
+): Promise<'ok' | 'skip'> {
   try {
-    await apiRequest(path, { method: 'POST', body });
+    await apiRequest(path, { method, body, organizationId });
     return 'ok';
   } catch (error) {
     if (error instanceof ApiError && isIgnorablePushTokenStatus(error.status)) return 'skip';
@@ -978,23 +984,46 @@ async function postPushToken(path: string, body: unknown): Promise<'ok' | 'skip'
   }
 }
 
-export async function registerPushToken(token: string, platform: string): Promise<void> {
+export async function registerPushToken(
+  token: string,
+  platform: string,
+  organizationId?: string | null,
+): Promise<void> {
   const body = { token, expo_push_token: token, platform };
-  for (const path of PUSH_TOKEN_REGISTER_PATHS) {
-    if ((await postPushToken(path, body)) === 'ok') return;
+  for (const path of PARENT_PUSH_TOKEN_REGISTER_PATHS) {
+    if ((await requestPushToken(path, 'POST', body, organizationId)) === 'ok') return;
   }
 }
 
-export async function unregisterPushToken(token: string): Promise<void> {
+export async function unregisterPushToken(
+  token: string,
+  organizationId?: string | null,
+): Promise<void> {
   const body = { token, expo_push_token: token };
-  for (const path of PUSH_TOKEN_UNREGISTER_PATHS) {
-    try {
-      await apiRequest(path, { method: 'DELETE', body });
-      return;
-    } catch (error) {
-      if (error instanceof ApiError && isIgnorablePushTokenStatus(error.status)) continue;
-      throw error;
-    }
+  for (const path of PARENT_PUSH_TOKEN_REGISTER_PATHS) {
+    if ((await requestPushToken(path, 'DELETE', body, organizationId)) === 'ok') return;
+  }
+}
+
+export async function registerStaffPushToken(
+  expoPushToken: string,
+  organizationId: string,
+  platform?: string | null,
+  deviceName?: string | null,
+): Promise<void> {
+  const body = staffPushTokenPayload(expoPushToken, platform, deviceName);
+  for (const path of STAFF_PUSH_TOKEN_PATHS) {
+    if ((await requestPushToken(path, 'POST', body, organizationId)) === 'ok') return;
+  }
+}
+
+export async function unregisterStaffPushToken(
+  expoPushToken: string,
+  organizationId: string,
+): Promise<void> {
+  const body = { expo_push_token: expoPushToken };
+  for (const path of STAFF_PUSH_TOKEN_PATHS) {
+    if ((await requestPushToken(path, 'DELETE', body, organizationId)) === 'ok') return;
   }
 }
 

@@ -81,6 +81,8 @@ No chat dos pais o app marca as mensagens como lidas e **não** mostra “Visual
 
 A conversa aberta **não** faz polling. Ela recarrega ao abrir, ao voltar do segundo plano, ao puxar para atualizar e quando chega um push `chat_message`. Com a conversa em foco, o banner dessa mesma conversa fica oculto. Enquanto o `projectId` do EAS e o FCM não estiverem configurados, o gesto de puxar para atualizar cobre a lista da equipe, a aba Mensagens dos pais e o fio aberto.
 
+No Modo Pais o token Expo vai para `POST /api/parent/push-tokens`. No Modo Equipe o app registra o mesmo token com `POST /api/mobile/push-tokens` em cada escola com `permissions.can_chat`, e desativa com `DELETE /api/mobile/push-tokens`. A rota dos pais não é usada pela equipe.
+
 ## Tema
 
 O app respeita o tema do sistema e permite escolha manual no Perfil, usando os tokens:

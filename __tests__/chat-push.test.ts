@@ -16,7 +16,19 @@ import {
   createConversationRefreshController,
   runPullToRefresh,
 } from '../src/lib/conversationRefresh';
-import { PUSH_TOKEN_REGISTER_PATHS } from '../src/lib/push-token-paths';
+import {
+  PARENT_PUSH_TOKEN_REGISTER_PATHS,
+  STAFF_PUSH_TOKEN_PATHS,
+  parentPushOrganizationId,
+  staffChatOrganizationIds,
+  staffPushTokenPayload,
+} from '../src/lib/push-token-paths';
+import {
+  registerPushToken,
+  registerStaffPushToken,
+  setApiSession,
+  unregisterStaffPushToken,
+} from '../src/services/api';
 
 const OPEN_PARENT: OpenConversation = {
   organizationId: 'org-1',
@@ -178,11 +190,143 @@ describe('push de chat no lugar do polling', () => {
     });
   });
 
-  it('tenta os endpoints de token da equipe e dos pais', () => {
-    expect(PUSH_TOKEN_REGISTER_PATHS).toEqual([
-      '/api/mobile/push-tokens',
+  it('usa rotas distintas para token da equipe e dos pais', () => {
+    expect(PARENT_PUSH_TOKEN_REGISTER_PATHS).toEqual([
       '/api/parent/push-tokens',
       '/api/parent/push-token',
     ]);
+    expect(STAFF_PUSH_TOKEN_PATHS).toEqual([
+      '/api/mobile/push-tokens',
+      '/api/mobile/push-token',
+    ]);
+    expect(staffPushTokenPayload('ExponentPushToken[x]', 'ios', 'Pixel')).toEqual({
+      expo_push_token: 'ExponentPushToken[x]',
+      platform: 'ios',
+      device_name: 'Pixel',
+    });
+  });
+
+  it('registra o token da equipe só nas escolas com can_chat', () => {
+    expect(
+      staffChatOrganizationIds([
+        {
+          organization_id: 'org-chat',
+          organization_name: 'Escola A',
+          role: 'secretaria',
+          permissions: {
+            can_chat: true,
+            can_daily_agenda: true,
+            can_attendance: false,
+            can_occurrences: false,
+            can_view_announcements: true,
+            can_create_announcements: true,
+          },
+        },
+        {
+          organization_id: 'org-sem-chat',
+          organization_name: 'Escola B',
+          role: 'professor',
+          permissions: {
+            can_chat: false,
+            can_daily_agenda: true,
+            can_attendance: true,
+            can_occurrences: true,
+            can_view_announcements: true,
+            can_create_announcements: false,
+          },
+        },
+        {
+          organization_id: 'org-chat',
+          organization_name: 'Escola A',
+          role: 'admin',
+          permissions: {
+            can_chat: true,
+            can_daily_agenda: true,
+            can_attendance: true,
+            can_occurrences: true,
+            can_view_announcements: true,
+            can_create_announcements: true,
+          },
+        },
+      ]),
+    ).toEqual(['org-chat']);
+    expect(parentPushOrganizationId([{ id: 'org-pais' }], 'org-equipe')).toBe('org-pais');
+    expect(parentPushOrganizationId([{ id: 'org-pais' }], 'org-pais')).toBe('org-pais');
+  });
+
+  it('no Modo Equipe registra e desativa só em /api/mobile/push-tokens', async () => {
+    const calls: { url: string; method?: string; headers: Record<string, string>; body: unknown }[] = [];
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(input),
+        method: init?.method,
+        headers,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return {
+        ok: true,
+        status: 201,
+        text: async () => '{}',
+        json: async () => ({}),
+      } as Response;
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    setApiSession('jwt-equipe', 'org-ativa');
+
+    try {
+      await registerStaffPushToken('ExponentPushToken[staff]', 'org-chat', 'android', 'Pixel');
+      await unregisterStaffPushToken('ExponentPushToken[staff]', 'org-chat');
+      await registerPushToken('ExponentPushToken[parent]', 'ios', 'org-pais');
+    } finally {
+      globalThis.fetch = originalFetch;
+      setApiSession(null, null);
+    }
+
+    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
+      'POST /api/mobile/push-tokens',
+      'DELETE /api/mobile/push-tokens',
+      'POST /api/parent/push-tokens',
+    ]);
+    expect(calls[0]?.headers.Authorization).toBe('Bearer jwt-equipe');
+    expect(calls[0]?.headers['X-Organization-Id']).toBe('org-chat');
+    expect(calls[0]?.body).toEqual({
+      expo_push_token: 'ExponentPushToken[staff]',
+      platform: 'android',
+      device_name: 'Pixel',
+    });
+    expect(calls[1]?.headers['X-Organization-Id']).toBe('org-chat');
+    expect(calls[1]?.body).toEqual({ expo_push_token: 'ExponentPushToken[staff]' });
+    expect(calls.some((call) => call.url.includes('/api/parent/push-tokens') && call.headers['X-Organization-Id'] === 'org-chat')).toBe(false);
+  });
+
+  it('tolera 404 no endpoint da equipe até o backend publicar a rota', async () => {
+    const fetchMock = jest.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: false,
+      status: 404,
+      text: async () => '',
+      json: async () => ({ error: 'not found' }),
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    setApiSession('jwt-equipe', 'org-chat');
+
+    try {
+      await expect(
+        registerStaffPushToken('ExponentPushToken[staff]', 'org-chat', 'ios'),
+      ).resolves.toBeUndefined();
+      await expect(
+        unregisterStaffPushToken('ExponentPushToken[staff]', 'org-chat'),
+      ).resolves.toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+      setApiSession(null, null);
+    }
+
+    expect(fetchMock).toHaveBeenCalled();
+    const paths = fetchMock.mock.calls.map((call) => new URL(String(call[0])).pathname);
+    expect(paths.every((path) => path.startsWith('/api/mobile/push-token'))).toBe(true);
+    expect(paths.some((path) => path.includes('/api/parent/'))).toBe(false);
   });
 });

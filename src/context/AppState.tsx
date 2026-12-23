@@ -19,6 +19,7 @@ import {
   type StaffMembership,
 } from '@/lib/mobile-me';
 import { canReceiveMessages, canViewFinance } from '@/lib/permissions';
+import { parentPushOrganizationId, staffChatOrganizationIds } from '@/lib/push-token-paths';
 import type { AppMode, ThemePreference } from '@/lib/session-model';
 import type { StaffPermissions } from '@/lib/staff-permissions';
 import {
@@ -242,13 +243,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return undefined;
   }, [token, organizationId, studentId, mode, refreshUnread]);
 
+  const staffPushOrganizationIds = useMemo(
+    () => staffChatOrganizationIds(mobileMe?.staff_memberships),
+    [mobileMe],
+  );
+  const parentPushOrgId = useMemo(
+    () =>
+      parentPushOrganizationId(mobileMe?.parent_organizations, organizationId) ??
+      (mobileMe?.has_parent_access ? organizationId : null),
+    [mobileMe, organizationId],
+  );
+  const hasParentPushAccess = Boolean(mobileMe?.has_parent_access);
+
   useEffect(() => {
-    if (!ready || !token || !organizationId) return undefined;
+    if (!ready || !token) return undefined;
     const timer = setTimeout(() => {
-      void registerForPush(organizationId).catch(() => undefined);
+      void registerForPush({
+        hasParentAccess: hasParentPushAccess,
+        parentOrganizationId: parentPushOrgId,
+        staffChatOrganizationIds: staffPushOrganizationIds,
+      }).catch(() => undefined);
     }, 0);
     return () => clearTimeout(timer);
-  }, [ready, token, organizationId, mode]);
+  }, [ready, token, organizationId, mode, hasParentPushAccess, parentPushOrgId, staffPushOrganizationIds]);
 
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
@@ -261,7 +278,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await unregisterPush();
+      await unregisterPush({
+        hasParentAccess: hasParentPushAccess,
+        parentOrganizationId: parentPushOrgId,
+        staffChatOrganizationIds: staffPushOrganizationIds,
+      });
     } catch {
       // segue o logout mesmo se o backend ainda não tiver a rota
     }
@@ -274,7 +295,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setStudentId(null);
     setUnread(null);
     setMode('parent');
-  }, []);
+  }, [hasParentPushAccess, parentPushOrgId, staffPushOrganizationIds]);
 
   const selectChild = useCallback(async (nextOrgId: string, nextStudentId: string) => {
     setOrganizationId(nextOrgId);
