@@ -1,4 +1,4 @@
-import { filterBilling, nextOpenCharge, normalizeBilling, openBillingTotal } from '../src/lib/billing';
+import { filterBilling, findBillingCharge, nextOpenCharge, normalizeBilling, openBillingTotal } from '../src/lib/billing';
 
 describe('normalização de mensalidades e cobranças avulsas', () => {
   const payload = {
@@ -130,5 +130,12 @@ describe('normalização de mensalidades e cobranças avulsas', () => {
     const extra = items.find((item) => item.id === 'charge:chg-raiz');
     expect(extra?.pixCopyPaste).toBe('00020126PIXRAIZ');
     expect(extra?.invoiceUrl).toContain('asaas/raiz');
+  });
+
+  it('localiza mensalidade e cobrança avulsa pelo charge_id do lembrete', () => {
+    const items = normalizeBilling(payload, '2026-12-22');
+    expect(findBillingCharge(items, 'fee-1', 'monthly_fee')?.id).toBe('fee:fee-1');
+    expect(findBillingCharge(items, 'chg-1', 'student_charge')?.id).toBe('charge:chg-1');
+    expect(findBillingCharge(items, 'fee:fee-1')?.kind).toBe('monthly_fee');
   });
 });

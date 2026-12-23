@@ -22,7 +22,7 @@ export const PUSH_CATEGORY_LABELS: Record<PushCategory, string> = {
   announcements_polls: 'Comunicados e enquetes',
   daily_agenda: 'Agenda diária',
   occurrences: 'Ocorrências pedagógicas',
-  billing: 'Cobranças e Pix',
+  billing: 'Cobranças e mensalidades',
   chat: 'Mensagens do chat',
 };
 

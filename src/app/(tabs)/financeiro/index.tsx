@@ -7,6 +7,7 @@ import { ChildHeader } from '@/components/ChildHeader';
 import { PixSheet, copyPixCode } from '@/components/PixSheet';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton, StatusBadge } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { useBillingPushRefresh } from '@/hooks/useBillingPushRefresh';
 import { filterBilling, normalizeBilling, openBillingTotal, type BillingFilter, type BillingItem } from '@/lib/billing';
 import { formatCurrency, formatDateBR } from '@/lib/format';
 import { fetchBilling } from '@/services/api';
@@ -24,11 +25,13 @@ export default function FinanceScreen() {
   const [selected, setSelected] = useState<BillingItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setItems([]);
-    setSelected(null);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+      setItems([]);
+      setSelected(null);
+    }
     try {
       if (!organizationId && !studentId) return;
       const normalized = normalizeBilling(await fetchBilling());
@@ -38,9 +41,9 @@ export default function FinanceScreen() {
           : normalized,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível carregar o financeiro.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Não foi possível carregar o financeiro.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [organizationId, studentId]);
 
@@ -51,6 +54,8 @@ export default function FinanceScreen() {
     }, 0);
     return () => clearTimeout(timer);
   }, [canFinance, load, contextEpoch]);
+
+  useBillingPushRefresh(() => load(true), canFinance);
 
   const visible = useMemo(() => filterBilling(items, filter), [items, filter]);
   const openCount = filterBilling(items, 'open').length;

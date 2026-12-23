@@ -87,7 +87,9 @@ O Modo Equipe respeita `staff_memberships[].access` de `GET /api/mobile/me`. Sem
 
 Owner e admin configuram a equipe em **Equipe e horários**: `GET /api/team/members/access` e `PUT /api/team/members/:userId/access`. Owner/admin aparecem como **Sempre liberado** e não são editáveis. Sem faixas, o acesso vale a qualquer hora. Se o backend ainda não tiver o endpoint (404), a tela mostra um aviso amigável.
 
-Sem `can_receive_messages` a aba Chat some. Sem `can_send_messages` o envio fica desligado. Owner/admin (`can_view_all_conversations`) veem todas as conversas, com filtro de professor (`GET /api/team/teachers`) e de turma (`GET /api/staff/classes`). No fio da equipe, cada mensagem da escola mostra `sender_staff_name` ou **Escola**. Pais com filhos em várias escolas usam o guardian da escola ativa. A preferência de push **Mensagens do chat** vai em `GET/PUT /api/parent/push-preferences`.
+Sem `can_receive_messages` a aba Chat some. Sem `can_send_messages` o envio fica desligado. Owner/admin (`can_view_all_conversations`) veem todas as conversas, com filtro de professor (`GET /api/team/teachers`) e de turma (`GET /api/staff/classes`). No fio da equipe, cada mensagem da escola mostra `sender_staff_name` ou **Escola**. Pais com filhos em várias escolas usam o guardian da escola ativa. A preferência de push **Mensagens do chat** vai em `GET/PUT /api/parent/push-preferences`. A categoria **Cobranças e mensalidades** (`billing`) já aparece na mesma tela.
+
+O toque no push `billing_reminder` troca para o Modo Pais, seleciona a escola `organization_id` e o aluno `student_id`, e abre `/(tabs)/financeiro/[chargeId]` com Pix e boleto da cobrança (`GET /api/parent/billing`). Com o app em primeiro plano o banner aparece e a lista de cobranças recarrega. O Modo Equipe ainda não tem tela de mensalidades; o botão **Cobrar no WhatsApp** fica para quando essa tela existir (o painel web cobre a cobrança da equipe).
 
 ## Tema
 

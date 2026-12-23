@@ -4,6 +4,12 @@ import * as Notifications from 'expo-notifications';
 
 import { useAppState } from '@/context/AppState';
 import {
+  billingPushNavigation,
+  emitBillingPushRefresh,
+  parseBillingPush,
+  type BillingPushPayload,
+} from '@/lib/billingPush';
+import {
   chatPushNavigation,
   emitChatPushRefresh,
   notificationData,
@@ -12,12 +18,25 @@ import {
 } from '@/lib/chatPush';
 import { hasParentAccess, hasStaffAccess } from '@/lib/mobile-me';
 
+type PendingPush =
+  | { kind: 'chat'; payload: ChatPushPayload }
+  | { kind: 'billing'; payload: BillingPushPayload };
+
+function parseIncomingPush(notification: unknown): PendingPush | null {
+  const data = notificationData(notification);
+  const chat = parseChatPush(data);
+  if (chat) return { kind: 'chat', payload: chat };
+  const billing = parseBillingPush(data);
+  if (billing) return { kind: 'billing', payload: billing };
+  return null;
+}
+
 export function ChatPushBridge() {
   const router = useRouter();
   const app = useAppState();
   const appRef = useRef(app);
   const handledResponseId = useRef<string | null>(null);
-  const pendingPayload = useRef<ChatPushPayload | null>(null);
+  const pendingPush = useRef<PendingPush | null>(null);
   const pendingResponseId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -26,34 +45,51 @@ export function ChatPushBridge() {
 
   useEffect(() => {
     const received = Notifications.addNotificationReceivedListener((notification) => {
-      const payload = parseChatPush(notificationData(notification));
-      if (payload) emitChatPushRefresh(payload);
+      const incoming = parseIncomingPush(notification);
+      if (!incoming) return;
+      if (incoming.kind === 'chat') emitChatPushRefresh(incoming.payload);
+      else emitBillingPushRefresh(incoming.payload);
     });
     return () => received.remove();
   }, []);
 
   useEffect(() => {
-    const navigateToChat = async (payload: ChatPushPayload) => {
+    const navigateFromPush = async (incoming: PendingPush) => {
       const current = appRef.current;
-      const target = chatPushNavigation(payload, {
-        hasParent: hasParentAccess(current.mobileMe),
-        hasStaff: hasStaffAccess(current.mobileMe),
-        currentMode: current.mode,
-      });
-      if (!target) return;
-      emitChatPushRefresh(payload);
       try {
+        if (incoming.kind === 'chat') {
+          const target = chatPushNavigation(incoming.payload, {
+            hasParent: hasParentAccess(current.mobileMe),
+            hasStaff: hasStaffAccess(current.mobileMe),
+            currentMode: current.mode,
+          });
+          if (!target) return;
+          emitChatPushRefresh(incoming.payload);
+          if (current.mode !== target.mode) {
+            await current.selectMode(target.mode);
+          }
+          if (target.mode === 'parent') {
+            await current.selectChild(target.organizationId, target.studentId);
+          } else {
+            await current.selectOrganization(target.organizationId);
+          }
+          router.push(target.href);
+          return;
+        }
+
+        const target = billingPushNavigation(incoming.payload, {
+          hasParent: hasParentAccess(current.mobileMe),
+          currentMode: current.mode,
+        });
+        if (!target) return;
+        emitBillingPushRefresh(incoming.payload);
         if (current.mode !== target.mode) {
           await current.selectMode(target.mode);
         }
-        if (target.mode === 'parent') {
-          await current.selectChild(target.organizationId, target.studentId);
-        } else {
-          await current.selectOrganization(target.organizationId);
-        }
+        await current.selectChild(target.organizationId, target.studentId);
         router.push(target.href);
       } catch {
-        // A navegação do push é complementar; a conversa continua acessível pelas abas.
+        // A navegação do push é complementar; a tela continua acessível pelas abas.
       } finally {
         try {
           await Notifications.clearLastNotificationResponseAsync();
@@ -65,20 +101,20 @@ export function ChatPushBridge() {
 
     const handleResponse = (response: Notifications.NotificationResponse | null) => {
       if (!response) return;
-      const payload = parseChatPush(notificationData(response.notification));
-      if (!payload) return;
+      const incoming = parseIncomingPush(response.notification);
+      if (!incoming) return;
       const responseId = response.notification.request.identifier;
       if (handledResponseId.current === responseId) return;
       const current = appRef.current;
       if (!current.ready || !current.token) {
-        pendingPayload.current = payload;
+        pendingPush.current = incoming;
         pendingResponseId.current = responseId;
         return;
       }
       handledResponseId.current = responseId;
-      pendingPayload.current = null;
+      pendingPush.current = null;
       pendingResponseId.current = null;
-      void navigateToChat(payload);
+      void navigateFromPush(incoming);
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -93,28 +129,41 @@ export function ChatPushBridge() {
   }, [router]);
 
   useEffect(() => {
-    if (!app.ready || !app.token || !pendingPayload.current) return;
-    const payload = pendingPayload.current;
+    if (!app.ready || !app.token || !pendingPush.current) return;
+    const incoming = pendingPush.current;
     const responseId = pendingResponseId.current;
-    pendingPayload.current = null;
+    pendingPush.current = null;
     pendingResponseId.current = null;
     if (responseId) handledResponseId.current = responseId;
     const current = appRef.current;
-    const target = chatPushNavigation(payload, {
-      hasParent: hasParentAccess(current.mobileMe),
-      hasStaff: hasStaffAccess(current.mobileMe),
-      currentMode: current.mode,
-    });
-    if (!target) return;
-    emitChatPushRefresh(payload);
     void (async () => {
       try {
-        if (current.mode !== target.mode) await current.selectMode(target.mode);
-        if (target.mode === 'parent') {
-          await current.selectChild(target.organizationId, target.studentId);
-        } else {
-          await current.selectOrganization(target.organizationId);
+        if (incoming.kind === 'chat') {
+          const target = chatPushNavigation(incoming.payload, {
+            hasParent: hasParentAccess(current.mobileMe),
+            hasStaff: hasStaffAccess(current.mobileMe),
+            currentMode: current.mode,
+          });
+          if (!target) return;
+          emitChatPushRefresh(incoming.payload);
+          if (current.mode !== target.mode) await current.selectMode(target.mode);
+          if (target.mode === 'parent') {
+            await current.selectChild(target.organizationId, target.studentId);
+          } else {
+            await current.selectOrganization(target.organizationId);
+          }
+          router.push(target.href);
+          return;
         }
+
+        const target = billingPushNavigation(incoming.payload, {
+          hasParent: hasParentAccess(current.mobileMe),
+          currentMode: current.mode,
+        });
+        if (!target) return;
+        emitBillingPushRefresh(incoming.payload);
+        if (current.mode !== target.mode) await current.selectMode(target.mode);
+        await current.selectChild(target.organizationId, target.studentId);
         router.push(target.href);
       } catch {
         // ignore
