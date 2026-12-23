@@ -1,4 +1,5 @@
 import type { AppMode } from '@/lib/session-model';
+import { normalizeStaffAccess, type StaffAccess } from '@/lib/staff-access';
 import {
   isStaffRole,
   normalizeStaffPermissions,
@@ -26,6 +27,7 @@ export type StaffMembership = {
   logo_url?: string | null;
   role: StaffRole;
   permissions: StaffPermissions;
+  access: StaffAccess;
 };
 
 export type MobileMeResponse = {
@@ -95,6 +97,7 @@ function mapStaffMembership(raw: unknown): StaffMembership | null {
     logo_url: asString(record.logo_url),
     role,
     permissions: normalizeStaffPermissions(record.permissions, role),
+    access: normalizeStaffAccess(record.access),
   };
 }
 
@@ -155,6 +158,7 @@ export function mobileMeFromAuthAndParent(input: {
         logo_url: org.logo_url ?? null,
         role: org.role,
         permissions: normalizeStaffPermissions(null, org.role),
+        access: normalizeStaffAccess(null),
       });
     }
   }

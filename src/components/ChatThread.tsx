@@ -13,7 +13,7 @@ import { FileText, Paperclip } from 'lucide-react-native';
 
 import { EmptyState, PrimaryButton } from '@/components/ui';
 import { formatFileSize, isImageAttachment } from '@/lib/attachments';
-import { canSendChatMessage, isGuardianChatMessage } from '@/lib/chat';
+import { canSendChatMessage, isGuardianChatMessage, staffMessageAuthorLabel } from '@/lib/chat';
 import { readReceiptLabel } from '@/lib/read-receipt';
 import type { AppMode } from '@/lib/session-model';
 import type { PickedAttachment } from '@/services/attachments';
@@ -39,6 +39,8 @@ export function ChatThread({
   organizationId,
   refreshing,
   onRefresh,
+  sendDisabledMessage,
+  showStaffAuthor = false,
 }: {
   mode: AppMode;
   messages: ChatMessage[];
@@ -57,6 +59,8 @@ export function ChatThread({
   organizationId?: string | null;
   refreshing?: boolean;
   onRefresh?: () => void;
+  sendDisabledMessage?: string;
+  showStaffAuthor?: boolean;
 }) {
   const { colors } = useAppTheme();
   const [preview, setPreview] = useState<string | null>(null);
@@ -91,6 +95,8 @@ export function ChatThread({
           });
           const image =
             isImageAttachment(message.attachment_mime_type, message.attachment_name) && message.attachment_url;
+          const author =
+            showStaffAuthor && !guardian ? staffMessageAuthorLabel(message) : null;
           return (
             <View
               key={message.id}
@@ -105,6 +111,17 @@ export function ChatThread({
                 gap: 8,
               }}
             >
+              {author ? (
+                <Text
+                  style={{
+                    color: mine ? colors.primaryForeground : colors.mutedForeground,
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                  }}
+                >
+                  {author}
+                </Text>
+              ) : null}
               {image ? (
                 <Pressable onPress={() => setPreview(message.attachment_url ?? null)}>
                   <Image
@@ -249,10 +266,14 @@ export function ChatThread({
             borderColor: colors.border,
           }}
         >
-          <Text style={{ color: colors.foreground, fontWeight: '700' }}>Envio de mensagens desativado</Text>
-          <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>
-            Este vínculo não pode enviar mensagens agora. Fale com a secretaria se precisar desse acesso.
+          <Text style={{ color: colors.foreground, fontWeight: '700' }}>
+            {sendDisabledMessage ?? 'Envio de mensagens desativado'}
           </Text>
+          {sendDisabledMessage ? null : (
+            <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>
+              Este vínculo não pode enviar mensagens agora. Fale com a secretaria se precisar desse acesso.
+            </Text>
+          )}
         </View>
       )}
 

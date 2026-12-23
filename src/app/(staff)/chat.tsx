@@ -7,16 +7,62 @@ import { ChildHeader } from '@/components/ChildHeader';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
 import { useChatInboxRefresh } from '@/hooks/useChatInboxRefresh';
-import { filterStaffContacts, filterStaffConversations, type StaffContact } from '@/lib/chat';
+import {
+  filterStaffContacts,
+  filterStaffConversations,
+  staffChatFiltersForRequest,
+  type StaffContact,
+  type TeamTeacher,
+} from '@/lib/chat';
 import { runPullToRefresh } from '@/lib/conversationRefresh';
 import { formatDateTimeBR } from '@/lib/format';
-import { fetchStaffContacts, fetchStaffConversations, type StaffConversation } from '@/services/api';
+import {
+  fetchStaffClasses,
+  fetchStaffContacts,
+  fetchStaffConversations,
+  fetchTeamTeachers,
+  type StaffClass,
+  type StaffConversation,
+} from '@/services/api';
 import { useAppTheme } from '@/theme/ThemeProvider';
+
+const PRIVACY_NOTICE = 'A escola pode ler todas as conversas entre a equipe e os responsáveis.';
+
+function FilterChip({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = useAppTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{
+        paddingHorizontal: 12,
+        height: 34,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? colors.primary : colors.border,
+        backgroundColor: selected ? colors.primarySoft : colors.card,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Text style={{ color: selected ? colors.primary : colors.foreground, fontWeight: '700', fontSize: 12 }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
 
 export default function StaffChatListScreen() {
   const { colors } = useAppTheme();
   const router = useRouter();
-  const { activeOrganization, contextEpoch, staffPermissions } = useAppState();
+  const { activeOrganization, contextEpoch, staffPermissions, canViewAllConversations } = useAppState();
   const organizationId = activeOrganization?.id ?? null;
   const [rows, setRows] = useState<StaffConversation[]>([]);
   const [query, setQuery] = useState('');
@@ -28,6 +74,25 @@ export default function StaffChatListScreen() {
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [filterScope, setFilterScope] = useState<{
+    organizationId: string | null;
+    classId: string | null;
+    teacherUserId: string | null;
+  }>({ organizationId, classId: null, teacherUserId: null });
+  const [classes, setClasses] = useState<StaffClass[]>([]);
+  const [teachers, setTeachers] = useState<TeamTeacher[]>([]);
+  const classId = filterScope.organizationId === organizationId ? filterScope.classId : null;
+  const teacherUserId = filterScope.organizationId === organizationId ? filterScope.teacherUserId : null;
+
+  const filters = useMemo(
+    () =>
+      staffChatFiltersForRequest({
+        canViewAllConversations,
+        classId,
+        teacherUserId,
+      }),
+    [canViewAllConversations, classId, teacherUserId],
+  );
 
   const load = useCallback(async (silent = false) => {
     if (!silent) {
@@ -37,13 +102,13 @@ export default function StaffChatListScreen() {
     }
     try {
       if (!organizationId) return;
-      setRows(await fetchStaffConversations());
+      setRows(await fetchStaffConversations(null, filters));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar as conversas.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [organizationId]);
+  }, [organizationId, filters]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -51,6 +116,23 @@ export default function StaffChatListScreen() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load, contextEpoch]);
+
+  useEffect(() => {
+    if (!organizationId || !canViewAllConversations) return undefined;
+    let cancelled = false;
+    (async () => {
+      const [classRows, teacherRows] = await Promise.all([
+        fetchStaffClasses().catch(() => []),
+        fetchTeamTeachers().catch(() => []),
+      ]);
+      if (cancelled) return;
+      setClasses(classRows);
+      setTeachers(teacherRows);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId, canViewAllConversations, contextEpoch]);
 
   useChatInboxRefresh(() => load(true), Boolean(organizationId) && staffPermissions?.can_chat !== false);
 
@@ -67,7 +149,7 @@ export default function StaffChatListScreen() {
     setContactsError(null);
     setContactsLoading(true);
     try {
-      setContacts(await fetchStaffContacts());
+      setContacts(await fetchStaffContacts(filters));
     } catch (err) {
       setContacts([]);
       setContactsError(err instanceof Error ? err.message : 'Não foi possível carregar os contatos.');
@@ -102,7 +184,46 @@ export default function StaffChatListScreen() {
           <EmptyState title="Chat indisponível" detail="Seu papel nesta escola não tem acesso às mensagens." />
         ) : (
           <>
+            {canViewAllConversations ? (
+              <Card style={{ marginBottom: 12 }}>
+                <Text style={{ color: colors.foreground, fontWeight: '700' }}>{PRIVACY_NOTICE}</Text>
+              </Card>
+            ) : null}
             <PrimaryButton label="Nova conversa" onPress={() => void openComposer()} />
+            {canViewAllConversations ? (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  <FilterChip
+                    label="Todas as turmas"
+                    selected={!classId}
+                    onPress={() => setFilterScope({ organizationId, classId: null, teacherUserId })}
+                  />
+                  {classes.map((item) => (
+                    <FilterChip
+                      key={item.id}
+                      label={item.name}
+                      selected={classId === item.id}
+                      onPress={() => setFilterScope({ organizationId, classId: item.id, teacherUserId })}
+                    />
+                  ))}
+                </ScrollView>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  <FilterChip
+                    label="Todos os professores"
+                    selected={!teacherUserId}
+                    onPress={() => setFilterScope({ organizationId, classId, teacherUserId: null })}
+                  />
+                  {teachers.map((item) => (
+                    <FilterChip
+                      key={item.user_id}
+                      label={item.name}
+                      selected={teacherUserId === item.user_id}
+                      onPress={() => setFilterScope({ organizationId, classId, teacherUserId: item.user_id })}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
             <TextInput
               value={query}
               onChangeText={setQuery}

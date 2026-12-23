@@ -23,6 +23,7 @@ const CATEGORY_BADGE: Record<PushCategory, IconBadgeKey> = {
   daily_agenda: 'feeding',
   occurrences: 'occurrence',
   billing: 'finance',
+  chat: 'chat',
 };
 
 export function ProfilePanel() {
@@ -40,6 +41,7 @@ export function ProfilePanel() {
     selectMode,
     selectOrganization,
     staffMembership,
+    activeGuardian,
   } = useAppState();
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
@@ -77,8 +79,8 @@ export function ProfilePanel() {
   const displayName =
     mode === 'staff'
       ? mobileMe?.user.name || mobileMe?.user.email || 'Equipe'
-      : profile?.guardian.name ?? 'Responsável';
-  const displayEmail = profile?.guardian.email ?? mobileMe?.user.email ?? profile?.user.email;
+      : activeGuardian?.name ?? profile?.guardian.name ?? 'Responsável';
+  const displayEmail = activeGuardian?.email ?? profile?.guardian.email ?? mobileMe?.user.email ?? profile?.user.email;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
@@ -160,7 +162,7 @@ export function ProfilePanel() {
                   alignItems: 'center',
                   gap: 12,
                   minHeight: 54,
-                  borderBottomWidth: category === 'billing' ? 0 : 1,
+                  borderBottomWidth: category === 'chat' ? 0 : 1,
                   borderBottomColor: colors.border,
                 }}
               >

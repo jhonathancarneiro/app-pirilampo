@@ -6,12 +6,18 @@ import {
   parentMessageBody,
   parentMessagesPath,
   parseStaffContactsPayload,
+  parseTeamTeachersPayload,
+  staffContactsPath,
   staffConversationsPath,
   staffMessageBody,
   staffThreadPath,
   type ChatAttachmentFields,
+  type StaffChatFilters,
   type StaffContact,
+  type TeamTeacher,
 } from '@/lib/chat';
+import type { GuardianProfile } from '@/lib/parent-guardian';
+import { isStaffAccessBlockError } from '@/lib/staff-access';
 import {
   mobileMeFromAuthAndParent,
   normalizeMobileMe,
@@ -30,9 +36,17 @@ import { parseStaffClassesPayload } from '@/lib/staff-classes';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code: string | null;
+  nextWindowStart: string | null;
+  constructor(
+    message: string,
+    status: number,
+    extras?: { code?: string | null; nextWindowStart?: string | null },
+  ) {
     super(message);
     this.status = status;
+    this.code = extras?.code ?? null;
+    this.nextWindowStart = extras?.nextWindowStart ?? null;
   }
 }
 
@@ -72,12 +86,8 @@ export type ParentMe = {
     agenda: boolean;
     finance: boolean;
   };
-  guardian: {
-    id: string;
-    name: string | null;
-    email: string | null;
-    phone: string | null;
-  };
+  guardian: GuardianProfile;
+  guardians_by_organization: Record<string, GuardianProfile>;
   children: Child[];
   organizations: Organization[];
 };
@@ -165,6 +175,8 @@ export type ChatMessage = {
   sender_role?: string | null;
   sender_kind?: 'guardian' | 'school' | string | null;
   sender_name?: string | null;
+  sender_user_id?: string | null;
+  sender_staff_name?: string | null;
   student_id?: string | null;
   guardian_id?: string | null;
   mine?: boolean;
@@ -213,7 +225,7 @@ export type StaffAttendanceRow = {
   notes?: string | null;
 };
 
-export type { StaffContact };
+export type { StaffChatFilters, StaffContact, TeamTeacher };
 
 export type StaffOccurrence = {
   id: string;
@@ -266,12 +278,40 @@ export function getApiBaseUrl(): string {
   return apiBaseUrl(process.env.EXPO_PUBLIC_API_URL);
 }
 
-async function parseError(response: Response): Promise<string> {
+type StaffAccessErrorListener = (error: ApiError) => void;
+
+let staffAccessErrorListener: StaffAccessErrorListener | null = null;
+
+export function setStaffAccessErrorListener(listener: StaffAccessErrorListener | null) {
+  staffAccessErrorListener = listener;
+}
+
+function asErrorText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+async function parseError(response: Response): Promise<ApiError> {
   try {
-    const data = (await response.json()) as { error?: string; message?: string };
-    return data.error || data.message || `Erro ${response.status}`;
+    const data = (await response.json()) as {
+      error?: string;
+      message?: string;
+      next_window_start?: string | null;
+    };
+    const code = asErrorText(data.error);
+    const message = asErrorText(data.message) || code || `Erro ${response.status}`;
+    const nextWindowStart =
+      typeof data.next_window_start === 'string' && data.next_window_start.trim()
+        ? data.next_window_start.trim()
+        : null;
+    return new ApiError(message, response.status, { code, nextWindowStart });
   } catch {
-    return `Erro ${response.status}`;
+    return new ApiError(`Erro ${response.status}`, response.status);
+  }
+}
+
+function rethrowIfStaffAccessBlock(error: unknown): void {
+  if (error instanceof ApiError && isStaffAccessBlockError(error)) {
+    throw error;
   }
 }
 
@@ -290,7 +330,11 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   });
 
   if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
+    const error = await parseError(response);
+    if (error.status === 403 && isStaffAccessBlockError(error)) {
+      staffAccessErrorListener?.(error);
+    }
+    throw error;
   }
 
   if (options.raw) {
@@ -338,7 +382,7 @@ async function loginWithBackend(email: string, password: string): Promise<string
   });
   if (response.status === 404) return null;
   if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
+    throw await parseError(response);
   }
   const payload = await response.json();
   const token = extractToken(payload);
@@ -466,6 +510,7 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
           email: null,
           phone: null,
         },
+        guardians_by_organization: {},
         children,
         organizations,
         organization: org,
@@ -483,11 +528,18 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
   }
 
   const children = profiles.flatMap((profile) => profile.children);
+  const guardiansByOrganization: Record<string, GuardianProfile> = {};
+  for (const item of profiles) {
+    if (item.organization_id && item.guardian) {
+      guardiansByOrganization[item.organization_id] = item.guardian;
+    }
+  }
   const primary = profiles[0]!;
   return {
     ...primary,
     organizations: organizations.length > 0 ? organizations : primary.organizations,
     children,
+    guardians_by_organization: guardiansByOrganization,
   };
 }
 
@@ -765,14 +817,18 @@ async function requestWithFallback<T>(primary: string, fallbacks: string[]): Pro
   throw lastError instanceof Error ? lastError : new ApiError('Recurso indisponível.', 404);
 }
 
-export async function fetchStaffConversations(search?: string | null): Promise<StaffConversation[]> {
+export async function fetchStaffConversations(
+  search?: string | null,
+  filters?: StaffChatFilters | null,
+): Promise<StaffConversation[]> {
   try {
-    const payload = await apiRequest<unknown>(staffConversationsPath(search));
+    const payload = await apiRequest<unknown>(staffConversationsPath(search, filters));
     if (payload && typeof payload === 'object' && Array.isArray((payload as { conversations?: unknown }).conversations)) {
       return (payload as { conversations: StaffConversation[] }).conversations;
     }
     return asArrayPayload<StaffConversation>(payload);
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
@@ -803,6 +859,7 @@ export async function fetchStaffClasses(): Promise<StaffClass[]> {
     const payload = await requestWithFallback<unknown>('/api/staff/classes', ['/api/entities/Class?sort=name&limit=200']);
     return parseStaffClassesPayload(payload);
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
@@ -815,6 +872,7 @@ export async function fetchStaffDailyAgenda(classId: string, date: string): Prom
       await requestWithFallback(`/api/staff/daily-agenda?${query}`, [`/api/academic/daily-agenda?${query}`]),
     );
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
@@ -846,14 +904,28 @@ export async function fetchStaffAttendance(classId: string, date: string): Promi
       ]),
     );
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
 }
 
-export async function fetchStaffContacts(): Promise<StaffContact[]> {
-  const payload = await apiRequest<unknown>('/api/parent-messages/contacts');
+export async function fetchStaffContacts(filters?: StaffChatFilters | null): Promise<StaffContact[]> {
+  const payload = await apiRequest<unknown>(staffContactsPath(filters));
   return parseStaffContactsPayload(payload);
+}
+
+export async function fetchTeamTeachers(): Promise<TeamTeacher[]> {
+  try {
+    const payload = await apiRequest<unknown>('/api/team/teachers');
+    return parseTeamTeachersPayload(payload);
+  } catch (error) {
+    rethrowIfStaffAccessBlock(error);
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 403)) {
+      return [];
+    }
+    throw error;
+  }
 }
 
 export async function saveStaffAttendance(input: {
@@ -917,6 +989,7 @@ export async function fetchStaffOccurrences(filters?: { classId?: string | null;
       await requestWithFallback(`/api/staff/occurrences${suffix}`, [`/api/entities/Occurrence?${fallbackQuery.toString()}`]),
     );
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
@@ -950,6 +1023,7 @@ export async function fetchStaffAnnouncements(): Promise<Announcement[]> {
       await requestWithFallback('/api/staff/announcements', ['/api/entities/Announcement?sort=-created_at&limit=100']),
     );
   } catch (error) {
+    rethrowIfStaffAccessBlock(error);
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
@@ -1042,12 +1116,23 @@ export async function fetchPushPreferences(): Promise<PushPreferences> {
 export async function updatePushPreferences(preferences: PushPreferences): Promise<PushPreferences> {
   try {
     const payload = await apiRequest<unknown>('/api/parent/push-preferences', {
-      method: 'PATCH',
+      method: 'PUT',
       body: preferences,
     });
     return normalizePushPreferences(payload ?? preferences);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return preferences;
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      try {
+        const payload = await apiRequest<unknown>('/api/parent/push-preferences', {
+          method: 'PATCH',
+          body: preferences,
+        });
+        return normalizePushPreferences(payload ?? preferences);
+      } catch (inner) {
+        if (inner instanceof ApiError && inner.status === 404) return preferences;
+        throw inner;
+      }
+    }
     throw error;
   }
 }

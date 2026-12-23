@@ -3,6 +3,7 @@ export const PUSH_CATEGORIES = [
   'daily_agenda',
   'occurrences',
   'billing',
+  'chat',
 ] as const;
 
 export type PushCategory = (typeof PUSH_CATEGORIES)[number];
@@ -14,6 +15,7 @@ export const DEFAULT_PUSH_PREFERENCES: PushPreferences = {
   daily_agenda: true,
   occurrences: true,
   billing: true,
+  chat: true,
 };
 
 export const PUSH_CATEGORY_LABELS: Record<PushCategory, string> = {
@@ -21,6 +23,7 @@ export const PUSH_CATEGORY_LABELS: Record<PushCategory, string> = {
   daily_agenda: 'Agenda diária',
   occurrences: 'Ocorrências pedagógicas',
   billing: 'Cobranças e Pix',
+  chat: 'Mensagens do chat',
 };
 
 function asBoolean(value: unknown, fallback: boolean): boolean {
@@ -53,6 +56,10 @@ export function normalizePushPreferences(input: unknown): PushPreferences {
     billing: asBoolean(
       record.billing ?? record.cobrancas,
       DEFAULT_PUSH_PREFERENCES.billing,
+    ),
+    chat: asBoolean(
+      record.chat ?? record.messages ?? record.mensagens,
+      DEFAULT_PUSH_PREFERENCES.chat,
     ),
   };
 }

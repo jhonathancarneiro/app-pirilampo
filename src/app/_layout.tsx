@@ -43,20 +43,29 @@ function Gate({
   router: ReturnType<typeof useRouter>;
 }) {
   const { colors, scheme } = useAppTheme();
-  const { mode, staffPermissions } = useAppState();
+  const { mode, staffPermissions, staffAccessBlock } = useAppState();
 
   useEffect(() => {
     if (!ready) return;
     const root = segments[0];
     const onLogin = root === 'login';
+    const onBlocked = root === 'staff' && segments[1] === 'blocked';
     if (!token && !onLogin) router.replace('/login');
     if (token && onLogin) router.replace('/');
     if (!token) return;
+    if (mode === 'staff' && staffAccessBlock && !onBlocked) {
+      router.replace('/staff/blocked');
+      return;
+    }
+    if (mode === 'staff' && !staffAccessBlock && onBlocked) {
+      router.replace(staffTabHref(firstAllowedStaffTab(staffPermissions)));
+      return;
+    }
     if (mode === 'staff' && root === '(tabs)') {
       router.replace(staffTabHref(firstAllowedStaffTab(staffPermissions)));
     }
     if (mode === 'parent' && (root === '(staff)' || root === 'staff')) router.replace('/(tabs)');
-  }, [ready, token, segments, router, mode, staffPermissions]);
+  }, [ready, token, segments, router, mode, staffPermissions, staffAccessBlock]);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();
@@ -75,6 +84,7 @@ function Gate({
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(staff)" />
         <Stack.Screen name="staff/thread" />
+        <Stack.Screen name="staff/blocked" />
         <Stack.Screen name="perfil" />
       </Stack>
     </>

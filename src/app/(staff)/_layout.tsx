@@ -52,17 +52,21 @@ function TabIcon({
 
 export default function StaffTabsLayout() {
   const { colors } = useAppTheme();
-  const { staffPermissions } = useAppState();
+  const { staffPermissions, staffAccessBlock } = useAppState();
   const visibility = staffTabVisibility(staffPermissions);
   const router = useRouter();
   const segments = useSegments();
 
   useEffect(() => {
+    if (staffAccessBlock) {
+      router.replace('/staff/blocked');
+      return;
+    }
     const current = segments[segments.length - 1];
     if (!isStaffTabName(current)) return;
     if (visibility[current]) return;
     router.replace(staffTabHref(firstAllowedStaffTab(staffPermissions)));
-  }, [router, segments, staffPermissions, visibility]);
+  }, [router, segments, staffPermissions, staffAccessBlock, visibility]);
 
   return (
     <Tabs

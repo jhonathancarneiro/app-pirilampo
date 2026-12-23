@@ -27,14 +27,18 @@ describe('sessão e preferências de push', () => {
 
   it('normaliza e atualiza preferências por categoria', () => {
     expect(normalizePushPreferences(null)).toEqual(DEFAULT_PUSH_PREFERENCES);
+    expect(DEFAULT_PUSH_PREFERENCES.chat).toBe(true);
     const parsed = normalizePushPreferences({
       announcements_polls: false,
       daily_agenda: 'true',
       occurrences: 0,
       billing: true,
+      chat: false,
     });
     expect(parsed.announcements_polls).toBe(false);
     expect(parsed.occurrences).toBe(false);
+    expect(parsed.chat).toBe(false);
+    expect(normalizePushPreferences({ billing: true }).chat).toBe(true);
     const patched = patchPushPreference(parsed, 'billing', false);
     expect(patched.billing).toBe(false);
     expect(pushTokenPayload('ExponentPushToken[x]', 'ios')).toMatchObject({

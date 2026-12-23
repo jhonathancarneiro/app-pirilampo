@@ -83,6 +83,10 @@ A conversa aberta **não** faz polling. Ela recarrega ao abrir, ao voltar do seg
 
 No Modo Pais o token Expo vai para `POST /api/parent/push-tokens`. No Modo Equipe o app registra o mesmo token com `POST /api/mobile/push-tokens` em cada escola com `permissions.can_chat`, e desativa com `DELETE /api/mobile/push-tokens`. A rota dos pais não é usada pela equipe.
 
+O Modo Equipe respeita `staff_memberships[].access` de `GET /api/mobile/me`. Sem o campo `access` (backend antigo) o acesso segue liberado. Com `allowed_now=false` ou `403 outside_access_window`, o app mostra **Fora do seu horário de acesso** e o próximo horário em America/Sao_Paulo. `403 access_disabled` mostra que o acesso está desativado. A decisão é sempre do servidor. Owner e admin entram sem restrição de faixa.
+
+Sem `can_receive_messages` a aba Chat some. Sem `can_send_messages` o envio fica desligado. Owner/admin (`can_view_all_conversations`) veem todas as conversas, com filtro de professor (`GET /api/team/teachers`) e de turma (`GET /api/staff/classes`). No fio da equipe, cada mensagem da escola mostra `sender_staff_name` ou **Escola**. Pais com filhos em várias escolas usam o guardian da escola ativa. A preferência de push **Mensagens do chat** vai em `GET/PUT /api/parent/push-preferences`.
+
 ## Tema
 
 O app respeita o tema do sistema e permite escolha manual no Perfil, usando os tokens:

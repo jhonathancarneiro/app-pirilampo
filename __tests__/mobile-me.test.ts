@@ -61,5 +61,7 @@ describe('modo pais e modo equipe', () => {
       staff_memberships: [{ organization_id: 'org-1', organization_name: 'Escola', role: 'professor' }],
     });
     expect(me.staff_memberships[0]?.permissions.can_create_announcements).toBe(false);
+    expect(me.staff_memberships[0]?.permissions.can_send_messages).toBe(true);
+    expect(me.staff_memberships[0]?.access.allowed_now).toBe(true);
   });
 });

@@ -39,6 +39,19 @@ export function isSchoolChatMessage(message: ChatMessageLike): boolean {
   return !isGuardianChatMessage(message);
 }
 
+export type StaffSenderLike = {
+  sender_kind?: string | null;
+  sender_staff_name?: string | null;
+  sender_name?: string | null;
+};
+
+/** Nome de quem escreveu pela escola. Sem `sender_staff_name` (backend antigo) = 'Escola'. */
+export function staffMessageAuthorLabel(message: StaffSenderLike | null | undefined): string {
+  const named = message?.sender_staff_name?.trim();
+  if (named) return named;
+  return 'Escola';
+}
+
 export function parentMessagesPath(studentId?: string | null, markRead = false): string {
   const query = new URLSearchParams();
   if (studentId) query.set('student_id', studentId);
@@ -47,11 +60,31 @@ export function parentMessagesPath(studentId?: string | null, markRead = false):
   return suffix ? `/api/parent/messages?${suffix}` : '/api/parent/messages';
 }
 
-export function staffConversationsPath(search?: string | null): string {
+export type StaffChatFilters = {
+  search?: string | null;
+  classId?: string | null;
+  teacherUserId?: string | null;
+};
+
+export function staffConversationsPath(
+  search?: string | null,
+  filters?: StaffChatFilters | null,
+): string {
   const query = new URLSearchParams();
-  if (search?.trim()) query.set('search', search.trim());
+  const needle = (filters?.search ?? search)?.trim();
+  if (needle) query.set('search', needle);
+  if (filters?.classId) query.set('class_id', filters.classId);
+  if (filters?.teacherUserId) query.set('teacher_user_id', filters.teacherUserId);
   const suffix = query.toString();
   return suffix ? `/api/parent-messages?${suffix}` : '/api/parent-messages';
+}
+
+export function staffContactsPath(filters?: StaffChatFilters | null): string {
+  const query = new URLSearchParams();
+  if (filters?.classId) query.set('class_id', filters.classId);
+  if (filters?.teacherUserId) query.set('teacher_user_id', filters.teacherUserId);
+  const suffix = query.toString();
+  return suffix ? `/api/parent-messages/contacts?${suffix}` : '/api/parent-messages/contacts';
 }
 
 export function staffThreadPath(studentId: string, guardianId: string): string {
@@ -187,4 +220,44 @@ export function filterStaffContacts(contacts: StaffContact[], query: string): St
       .toLowerCase()
       .includes(needle),
   );
+}
+
+export type TeamTeacher = {
+  user_id: string;
+  name: string;
+};
+
+export function parseTeamTeachersPayload(payload: unknown): TeamTeacher[] {
+  const record = asRecord(payload);
+  const rows = Array.isArray(payload)
+    ? payload
+    : record && Array.isArray(record.teachers)
+      ? record.teachers
+      : record && Array.isArray(record.members)
+        ? record.members
+        : [];
+
+  const parsed: TeamTeacher[] = [];
+  for (const row of rows) {
+    const item = asRecord(row);
+    if (!item) continue;
+    const userId = asText(item.user_id) ?? asText(item.id);
+    if (!userId) continue;
+    parsed.push({
+      user_id: userId,
+      name: asText(item.name) ?? asText(item.full_name) ?? 'Professor(a)',
+    });
+  }
+  return parsed;
+}
+
+export function staffChatFiltersForRequest(input: {
+  canViewAllConversations: boolean;
+  classId?: string | null;
+  teacherUserId?: string | null;
+}): StaffChatFilters {
+  return {
+    classId: input.classId || null,
+    teacherUserId: input.canViewAllConversations ? input.teacherUserId || null : null,
+  };
 }

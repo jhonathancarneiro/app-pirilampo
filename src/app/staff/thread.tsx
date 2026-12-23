@@ -7,7 +7,9 @@ import { ChatThread } from '@/components/ChatThread';
 import { useAppState } from '@/context/AppState';
 import { useConversationRefresh } from '@/hooks/useConversationRefresh';
 import { runPullToRefresh } from '@/lib/conversationRefresh';
+import { isMessagingSendDisabledError } from '@/lib/staff-access';
 import {
+  ApiError,
   fetchStaffThread,
   sendStaffMessage,
   uploadStaffAttachment,
@@ -27,7 +29,8 @@ export default function StaffThreadScreen() {
   }>();
   const studentId = Array.isArray(params.student_id) ? params.student_id[0] : params.student_id;
   const guardianId = Array.isArray(params.guardian_id) ? params.guardian_id[0] : params.guardian_id;
-  const { token, activeOrganization, canChat } = useAppState();
+  const { token, activeOrganization, canChat, canSendMessages } = useAppState();
+  const [sendDisabled, setSendDisabled] = useState(false);
   const organizationId = activeOrganization?.id ?? null;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -74,7 +77,7 @@ export default function StaffThreadScreen() {
   };
 
   const submit = async () => {
-    if (!studentId || !guardianId || !canChat) return;
+    if (!studentId || !guardianId || !canChat || !canSendMessages || sendDisabled) return;
     if (!draft.trim() && !pending) return;
     setSending(true);
     setError(null);
@@ -95,6 +98,11 @@ export default function StaffThreadScreen() {
       setPending(null);
       await load();
     } catch (err) {
+      if (err instanceof ApiError && isMessagingSendDisabledError(err)) {
+        setSendDisabled(true);
+        setError('Envio de mensagens desativado para o seu perfil');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
     } finally {
       setSending(false);
@@ -124,7 +132,9 @@ export default function StaffThreadScreen() {
           draft={draft}
           onDraftChange={setDraft}
           onSend={() => void submit()}
-          canSend={canChat}
+          canSend={canChat && canSendMessages && !sendDisabled}
+          sendDisabledMessage="Envio de mensagens desativado para o seu perfil"
+          showStaffAuthor
           sending={sending}
           pendingAttachment={pending}
           onPickImage={() => void attach('library')}

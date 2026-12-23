@@ -33,6 +33,9 @@ describe('abas do Modo Equipe por papel', () => {
       can_occurrences: false,
       can_view_announcements: false,
       can_create_announcements: false,
+      can_send_messages: true,
+      can_receive_messages: true,
+      can_view_all_conversations: false,
     });
     expect(visibility).toEqual({
       chat: true,
