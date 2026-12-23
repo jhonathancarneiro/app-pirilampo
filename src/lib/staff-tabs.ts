@@ -16,7 +16,7 @@ const TAB_PERMISSION: Record<StaffTabName, keyof StaffPermissions> = {
 
 export function staffTabVisibility(permissions: StaffPermissions | null | undefined): StaffTabVisibility {
   return {
-    chat: permissions?.can_chat === true,
+    chat: permissions?.can_chat === true && permissions?.can_receive_messages !== false,
     agenda: permissions?.can_daily_agenda === true,
     chamada: permissions?.can_attendance === true,
     ocorrencias: permissions?.can_occurrences === true,

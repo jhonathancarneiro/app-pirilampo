@@ -32,12 +32,12 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 export default function MessagesScreen() {
   const { colors } = useAppTheme();
   const router = useRouter();
-  const { canChat, activeChild, activeOrganization, token, contextEpoch, profile } = useAppState();
+  const { canChat, activeChild, activeOrganization, token, contextEpoch, activeGuardian } = useAppState();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
-  const guardianId = profile?.guardian.id ?? null;
+  const guardianId = activeGuardian?.id ?? null;
   const [tabState, setTabState] = useState<'comunicados' | 'chat'>('comunicados');
   const tab = requestedTab === 'chat' || requestedTab === 'comunicados' ? requestedTab : tabState;
   const [refreshing, setRefreshing] = useState(false);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChildAvatar } from '@/components/ChildHeader';
@@ -23,10 +24,12 @@ const CATEGORY_BADGE: Record<PushCategory, IconBadgeKey> = {
   daily_agenda: 'feeding',
   occurrences: 'occurrence',
   billing: 'finance',
+  chat: 'chat',
 };
 
 export function ProfilePanel() {
   const { colors, preference, setPreference } = useAppTheme();
+  const router = useRouter();
   const {
     profile,
     organizations,
@@ -40,6 +43,8 @@ export function ProfilePanel() {
     selectMode,
     selectOrganization,
     staffMembership,
+    activeGuardian,
+    canManageTeamAccess,
   } = useAppState();
   const studentId = activeChild?.student_id ?? null;
   const organizationId = activeOrganization?.id ?? null;
@@ -77,8 +82,8 @@ export function ProfilePanel() {
   const displayName =
     mode === 'staff'
       ? mobileMe?.user.name || mobileMe?.user.email || 'Equipe'
-      : profile?.guardian.name ?? 'Responsável';
-  const displayEmail = profile?.guardian.email ?? mobileMe?.user.email ?? profile?.user.email;
+      : activeGuardian?.name ?? profile?.guardian.name ?? 'Responsável';
+  const displayEmail = activeGuardian?.email ?? profile?.guardian.email ?? mobileMe?.user.email ?? profile?.user.email;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
@@ -96,6 +101,20 @@ export function ProfilePanel() {
             </Text>
           </View>
         </Card>
+
+        {mode === 'staff' && canManageTeamAccess ? (
+          <Pressable onPress={() => router.push('/staff/equipe')}>
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <IconBadge name="reportCard" size="sm" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.foreground, fontWeight: '700' }}>Equipe e horários</Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 2 }}>
+                  Faixas de acesso e permissões de mensagens
+                </Text>
+              </View>
+            </Card>
+          </Pressable>
+        ) : null}
 
         {canSwitchProfile ? (
           <View>
@@ -160,7 +179,7 @@ export function ProfilePanel() {
                   alignItems: 'center',
                   gap: 12,
                   minHeight: 54,
-                  borderBottomWidth: category === 'billing' ? 0 : 1,
+                  borderBottomWidth: category === 'chat' ? 0 : 1,
                   borderBottomColor: colors.border,
                 }}
               >

@@ -24,7 +24,7 @@ import type { IconBadgeKey } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const { colors } = useAppTheme();
-  const { profile, activeChild, canFinance, unread, contextEpoch } = useAppState();
+  const { activeGuardian, activeChild, canFinance, unread, contextEpoch } = useAppState();
   const [agenda, setAgenda] = useState<DailyAgendaEntry | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -76,7 +76,7 @@ export default function HomeScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}
       >
         <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-          {greeting}, {profile?.guardian.name?.split(' ')[0] ?? 'família'}
+          {greeting}, {activeGuardian?.name?.split(' ')[0] ?? 'família'}
         </Text>
 
         <View style={{ flexDirection: 'row', gap: 10 }}>

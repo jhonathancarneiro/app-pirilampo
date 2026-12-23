@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState as RNAppState } from 'react-native';
 
 import {
   canSwitchMode,
@@ -18,16 +19,29 @@ import {
   type MobileMeResponse,
   type StaffMembership,
 } from '@/lib/mobile-me';
+import { guardianForOrganization, type GuardianProfile } from '@/lib/parent-guardian';
 import { canReceiveMessages, canViewFinance } from '@/lib/permissions';
 import { parentPushOrganizationId, staffChatOrganizationIds } from '@/lib/push-token-paths';
 import type { AppMode, ThemePreference } from '@/lib/session-model';
-import type { StaffPermissions } from '@/lib/staff-permissions';
+import {
+  resolveStaffAccessBlock,
+  staffAccessErrorCode,
+  type StaffAccessApiErrorLike,
+  type StaffAccessBlock,
+} from '@/lib/staff-access';
+import {
+  canSendStaffMessages,
+  canManageTeamAccess,
+  canViewAllConversations,
+  type StaffPermissions,
+} from '@/lib/staff-permissions';
 import {
   fetchMobileMe,
   fetchParentProfile,
   fetchUnreadCounts,
   login as apiLogin,
   setApiSession,
+  setStaffAccessErrorListener,
   type Child,
   type Organization,
   type ParentMe,
@@ -55,8 +69,13 @@ type AppStateValue = {
   activeChild: Child | null;
   staffMembership: StaffMembership | null;
   staffPermissions: StaffPermissions | null;
+  staffAccessBlock: StaffAccessBlock | null;
+  activeGuardian: GuardianProfile | null;
   canFinance: boolean;
   canChat: boolean;
+  canSendMessages: boolean;
+  canViewAllConversations: boolean;
+  canManageTeamAccess: boolean;
   canSwitchProfile: boolean;
   canSwitchContext: boolean;
   unread: UnreadCounts | null;
@@ -70,6 +89,7 @@ type AppStateValue = {
   selectMode: (mode: AppMode) => Promise<void>;
   refreshProfile: () => Promise<void>;
   refreshUnread: () => Promise<void>;
+  retryStaffAccess: () => Promise<void>;
   setThemePreference: (preference: ThemePreference) => Promise<void>;
 };
 
@@ -107,6 +127,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [unread, setUnread] = useState<UnreadCounts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [contextEpoch, setContextEpoch] = useState(0);
+  const [staffAccessApiError, setStaffAccessApiError] = useState<StaffAccessApiErrorLike | null>(null);
 
   const organizations = useMemo(
     () => (mobileMe ? toOrganizations(mobileMe, mode) : profile?.organizations ?? []),
@@ -129,11 +150,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const staffMembership = membershipForOrganization(mobileMe, activeOrganization?.id);
   const staffPermissions = staffMembership?.permissions ?? null;
+  const staffAccessBlock =
+    mode === 'staff'
+      ? resolveStaffAccessBlock({
+          role: staffMembership?.role,
+          access: staffMembership?.access,
+          apiError: staffAccessApiError,
+        })
+      : null;
+  const activeGuardian = guardianForOrganization(profile, activeOrganization?.id);
   const canFinance = mode === 'parent' && canViewFinance(allChildren, activeOrganization?.id);
   const canChat =
     mode === 'staff'
       ? staffPermissions?.can_chat !== false
       : canReceiveMessages(allChildren, activeOrganization?.id, activeChild?.student_id);
+  const canSendMessages = mode === 'staff' ? canSendStaffMessages(staffPermissions) : canChat;
+  const canViewAllConversationsFlag =
+    mode === 'staff' && canViewAllConversations(staffPermissions, staffMembership?.role);
+  const canManageTeamAccessFlag =
+    mode === 'staff' && canManageTeamAccess(staffPermissions, staffMembership?.role);
   const canSwitchProfile = canSwitchMode(mobileMe);
   const canSwitchContext = canSwitchSchoolOrMode(mobileMe);
 
@@ -158,6 +193,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setMode(nextMode);
       setOrganizationId(nextOrgId);
       setApiSession(nextToken, nextOrgId);
+      setStaffAccessApiError(null);
       await saveAppMode(nextMode);
 
       let nextProfile: ParentMe | null = null;
@@ -199,6 +235,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     await applySession(token, { mode, organizationId, studentId });
     await refreshUnread();
   }, [token, mode, organizationId, studentId, applySession, refreshUnread]);
+
+  const retryStaffAccess = useCallback(async () => {
+    if (!token) return;
+    await applySession(token, { mode, organizationId, studentId });
+  }, [token, mode, organizationId, studentId, applySession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,6 +283,30 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
     return undefined;
   }, [token, organizationId, studentId, mode, refreshUnread]);
+
+  useEffect(() => {
+    setStaffAccessErrorListener((apiError) => {
+      const code = staffAccessErrorCode(apiError);
+      if (code === 'outside_access_window' || code === 'access_disabled') {
+        setStaffAccessApiError({
+          status: apiError.status,
+          code: apiError.code,
+          message: apiError.message,
+          nextWindowStart: apiError.nextWindowStart,
+        });
+      }
+    });
+    return () => setStaffAccessErrorListener(null);
+  }, []);
+
+  useEffect(() => {
+    const subscription = RNAppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && token && mode === 'staff') {
+        void retryStaffAccess();
+      }
+    });
+    return () => subscription.remove();
+  }, [token, mode, retryStaffAccess]);
 
   const staffPushOrganizationIds = useMemo(
     () => staffChatOrganizationIds(mobileMe?.staff_memberships),
@@ -295,12 +360,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setStudentId(null);
     setUnread(null);
     setMode('parent');
+    setStaffAccessApiError(null);
   }, [hasParentPushAccess, parentPushOrgId, staffPushOrganizationIds]);
 
   const selectChild = useCallback(async (nextOrgId: string, nextStudentId: string) => {
     setOrganizationId(nextOrgId);
     setStudentId(nextStudentId);
     setApiSession(token, nextOrgId);
+    setStaffAccessApiError(null);
     await saveActiveContext(nextOrgId, nextStudentId, mode);
     bumpContext();
   }, [token, mode, bumpContext]);
@@ -311,6 +378,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const orgId = resolveActiveOrganizationId(mobileMe, nextMode, nextOrgId);
     setOrganizationId(orgId);
     setApiSession(token, orgId);
+    setStaffAccessApiError(null);
     if (nextMode === 'parent' && profile) {
       const kids = profile.children.filter((child) => child.organization_id === orgId);
       const child = kids[0] ?? null;
@@ -329,6 +397,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setMode(nextMode);
     setOrganizationId(orgId);
     setApiSession(token, orgId);
+    setStaffAccessApiError(null);
     await saveAppMode(nextMode);
 
     if (nextMode === 'parent' && mobileMe.has_parent_access) {
@@ -368,8 +437,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       activeChild,
       staffMembership,
       staffPermissions,
+      staffAccessBlock,
+      activeGuardian,
       canFinance,
       canChat,
+      canSendMessages,
+      canViewAllConversations: canViewAllConversationsFlag,
+      canManageTeamAccess: canManageTeamAccessFlag,
       canSwitchProfile,
       canSwitchContext,
       unread,
@@ -383,6 +457,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectMode,
       refreshProfile,
       refreshUnread,
+      retryStaffAccess,
       setThemePreference,
     }),
     [
@@ -397,8 +472,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       activeChild,
       staffMembership,
       staffPermissions,
+      staffAccessBlock,
+      activeGuardian,
       canFinance,
       canChat,
+      canSendMessages,
+      canViewAllConversationsFlag,
+      canManageTeamAccessFlag,
       canSwitchProfile,
       canSwitchContext,
       unread,
@@ -412,6 +492,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectMode,
       refreshProfile,
       refreshUnread,
+      retryStaffAccess,
       setThemePreference,
     ],
   );
