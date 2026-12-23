@@ -7,6 +7,7 @@ import { ChildHeader } from '@/components/ChildHeader';
 import { PixSheet, copyPixCode } from '@/components/PixSheet';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
+import { useBillingPushRefresh } from '@/hooks/useBillingPushRefresh';
 import { nextOpenCharge, normalizeBilling, type BillingItem } from '@/lib/billing';
 import { firstName, formatCurrency, formatDateBR, greetingForHour } from '@/lib/format';
 import { homeQuickActions } from '@/lib/permissions';
@@ -63,6 +64,8 @@ export default function HomeScreen() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load, contextEpoch]);
+
+  useBillingPushRefresh(() => load(), canFinance);
 
   const actions = homeQuickActions(canFinance);
   const unreadMessages = (unread?.announcements ?? 0) + (unread?.circulars ?? 0) + (unread?.polls ?? 0);

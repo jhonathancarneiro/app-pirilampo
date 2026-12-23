@@ -228,3 +228,42 @@ export function nextOpenCharge(items: BillingItem[]): BillingItem | null {
   });
   return open[0] ?? null;
 }
+
+export function billingItemId(kind: BillingItem['kind'], chargeId: string): string {
+  return kind === 'monthly_fee' ? `fee:${chargeId}` : `charge:${chargeId}`;
+}
+
+export function chargeIdFromBillingItem(item: BillingItem): string {
+  const separator = item.id.indexOf(':');
+  return separator >= 0 ? item.id.slice(separator + 1) : item.id;
+}
+
+/** Localiza a cobrança do push (`charge_id` + `charge_kind`) na lista normalizada. */
+export function findBillingCharge(
+  items: BillingItem[],
+  chargeId: string | null | undefined,
+  chargeKind?: BillingItem['kind'] | null,
+): BillingItem | null {
+  const raw = (chargeId ?? '').trim();
+  if (!raw) return null;
+
+  const prefixed =
+    raw.startsWith('fee:') || raw.startsWith('charge:') || raw.startsWith('payment:') ? raw : null;
+  const bare = prefixed ? raw.slice(raw.indexOf(':') + 1) : raw;
+
+  const matches = items.filter((item) => {
+    if (chargeKind && item.kind !== chargeKind) return false;
+    if (prefixed && item.id === prefixed) return true;
+    if (item.id === billingItemId(item.kind, bare)) return true;
+    if (item.kind === 'student_charge' && item.id === `payment:${bare}`) return true;
+    return chargeIdFromBillingItem(item) === bare;
+  });
+
+  if (chargeKind) return matches[0] ?? null;
+  return (
+    matches.find((item) => item.kind === 'monthly_fee') ??
+    matches.find((item) => item.id.startsWith('charge:')) ??
+    matches[0] ??
+    null
+  );
+}

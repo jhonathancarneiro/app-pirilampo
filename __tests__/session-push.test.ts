@@ -1,5 +1,6 @@
 import {
   DEFAULT_PUSH_PREFERENCES,
+  PUSH_CATEGORY_LABELS,
   normalizePushPreferences,
   patchPushPreference,
   pushTokenPayload,
@@ -41,6 +42,7 @@ describe('sessão e preferências de push', () => {
     expect(normalizePushPreferences({ billing: true }).chat).toBe(true);
     const patched = patchPushPreference(parsed, 'billing', false);
     expect(patched.billing).toBe(false);
+    expect(PUSH_CATEGORY_LABELS.billing).toBe('Cobranças e mensalidades');
     expect(pushTokenPayload('ExponentPushToken[x]', 'ios')).toMatchObject({
       token: 'ExponentPushToken[x]',
       platform: 'ios',
