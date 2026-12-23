@@ -11,7 +11,7 @@ import {
 import { FileText, Paperclip } from 'lucide-react-native';
 
 import { EmptyState, PrimaryButton } from '@/components/ui';
-import { formatFileSize, isImageMime } from '@/lib/attachments';
+import { formatFileSize, isImageAttachment } from '@/lib/attachments';
 import { canSendChatMessage, isGuardianChatMessage } from '@/lib/chat';
 import { readReceiptLabel } from '@/lib/read-receipt';
 import type { AppMode } from '@/lib/session-model';
@@ -76,7 +76,8 @@ export function ChatThread({
             sender_kind: message.sender_kind,
             read_by_parent_at: message.read_by_parent_at,
           });
-          const image = isImageMime(message.attachment_mime_type) && message.attachment_url;
+          const image =
+            isImageAttachment(message.attachment_mime_type, message.attachment_name) && message.attachment_url;
           return (
             <View
               key={message.id}
@@ -147,8 +148,6 @@ export function ChatThread({
           {pendingAttachment ? (
             <View
               style={{
-                flexDirection: 'row',
-                alignItems: 'center',
                 gap: 8,
                 padding: 10,
                 borderRadius: 12,
@@ -157,13 +156,23 @@ export function ChatThread({
                 borderColor: colors.border,
               }}
             >
-              <Paperclip color={colors.primary} size={16} />
-              <Text style={{ flex: 1, color: colors.foreground, fontWeight: '600' }} numberOfLines={1}>
-                {pendingAttachment.filename} · {formatFileSize(pendingAttachment.sizeBytes)}
-              </Text>
-              <Pressable onPress={onClearAttachment}>
-                <Text style={{ color: colors.destructive, fontWeight: '700' }}>Remover</Text>
-              </Pressable>
+              {isImageAttachment(pendingAttachment.mimeType, pendingAttachment.filename) ? (
+                <Pressable onPress={() => setPreview(pendingAttachment.uri)}>
+                  <Image
+                    source={{ uri: pendingAttachment.uri }}
+                    style={{ width: '100%', height: 160, borderRadius: 12, backgroundColor: colors.muted }}
+                  />
+                </Pressable>
+              ) : null}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Paperclip color={colors.primary} size={16} />
+                <Text style={{ flex: 1, color: colors.foreground, fontWeight: '600' }} numberOfLines={1}>
+                  {pendingAttachment.filename} · {formatFileSize(pendingAttachment.sizeBytes)}
+                </Text>
+                <Pressable onPress={onClearAttachment}>
+                  <Text style={{ color: colors.destructive, fontWeight: '700' }}>Remover</Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>

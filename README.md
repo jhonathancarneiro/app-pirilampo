@@ -77,7 +77,7 @@ __tests__/               # testes unitários
 
 A escola ativa vai no header `X-Organization-Id`. A sessão (token, modo, escola e filho) fica no `expo-secure-store`.
 
-No chat dos pais o app marca as mensagens como lidas e **não** mostra “Visualizado”. No Modo Equipe, mensagens da escola exibem **Visualizado às HH:mm** quando `read_by_parent_at` estiver preenchido. Anexos têm limite de **4 MB** no cliente.
+No chat dos pais o app marca as mensagens como lidas e **não** mostra “Visualizado”. No Modo Equipe, mensagens da escola exibem **Visualizado às HH:mm** quando `read_by_parent_at` estiver preenchido. Anexos têm limite de **3 MB** no cliente. A aba Chat da equipe tem **Nova conversa** para iniciar o fio com um responsável ainda sem histórico.
 
 ## Tema
 

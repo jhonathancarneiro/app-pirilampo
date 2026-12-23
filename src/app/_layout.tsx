@@ -13,6 +13,7 @@ import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono';
 import { View } from 'react-native';
 
 import { AppStateProvider, useAppState } from '@/context/AppState';
+import { firstAllowedStaffTab, staffTabHref } from '@/lib/staff-tabs';
 import { ThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync();
@@ -41,7 +42,7 @@ function Gate({
   router: ReturnType<typeof useRouter>;
 }) {
   const { colors, scheme } = useAppTheme();
-  const { mode } = useAppState();
+  const { mode, staffPermissions } = useAppState();
 
   useEffect(() => {
     if (!ready) return;
@@ -50,9 +51,11 @@ function Gate({
     if (!token && !onLogin) router.replace('/login');
     if (token && onLogin) router.replace('/');
     if (!token) return;
-    if (mode === 'staff' && root === '(tabs)') router.replace('/(staff)/chat');
+    if (mode === 'staff' && root === '(tabs)') {
+      router.replace(staffTabHref(firstAllowedStaffTab(staffPermissions)));
+    }
     if (mode === 'parent' && (root === '(staff)' || root === 'staff')) router.replace('/(tabs)');
-  }, [ready, token, segments, router, mode]);
+  }, [ready, token, segments, router, mode, staffPermissions]);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();

@@ -8,16 +8,17 @@ import { Card, EmptyState, LoadingBlock, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
 import {
   ATTENDANCE_LABELS,
+  attendanceMarksFromRecords,
+  attendanceRecordId,
   attendanceSummary,
   nextAttendanceStatus,
-  normalizeAttendanceStatus,
   type AttendanceStatus,
 } from '@/lib/attendance';
 import { todayISO } from '@/lib/format';
+import { studentsForClass } from '@/lib/staff-classes';
 import {
   fetchStaffAttendance,
   fetchStaffClasses,
-  fetchStaffStudents,
   saveStaffAttendance,
   type StaffAttendanceRow,
   type StaffClass,
@@ -49,24 +50,17 @@ export default function StaffAttendanceScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [roster, attendance] = await Promise.all([
-        fetchStaffStudents(classId),
-        fetchStaffAttendance(classId, date),
-      ]);
+      const attendance = await fetchStaffAttendance(classId, date);
+      const roster = studentsForClass(classes, classId);
       setStudents(roster);
       setRecords(attendance);
-      const next: Record<string, AttendanceStatus> = {};
-      for (const student of roster) {
-        const current = attendance.find((row) => row.student_id === student.id);
-        next[student.id] = normalizeAttendanceStatus(current?.status);
-      }
-      setMarks(next);
+      setMarks(attendanceMarksFromRecords(roster.map((student) => student.id), attendance));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar a chamada.');
     } finally {
       setLoading(false);
     }
-  }, [classId, date]);
+  }, [classId, date, classes]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -92,11 +86,15 @@ export default function StaffAttendanceScreen() {
       await saveStaffAttendance({
         class_id: classId,
         date,
-        records: students.map((student) => ({
-          student_id: student.id,
-          status: marks[student.id] ?? 'presente',
-          id: records.find((row) => row.student_id === student.id)?.id ?? null,
-        })),
+        records: students.map((student) => {
+          const current = records.find((row) => row.student_id === student.id);
+          return {
+            student_id: student.id,
+            status: marks[student.id] ?? 'presente',
+            id: attendanceRecordId(current),
+            record_id: attendanceRecordId(current),
+          };
+        }),
       });
       await loadRoster();
     } catch (err) {

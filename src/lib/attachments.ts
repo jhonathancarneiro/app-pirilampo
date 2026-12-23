@@ -1,24 +1,40 @@
-export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 
 export const ALLOWED_ATTACHMENT_MIME_TYPES = [
   'image/jpeg',
-  'image/jpg',
   'image/png',
   'image/webp',
   'image/gif',
   'image/heic',
   'image/heif',
   'application/pdf',
-  'text/plain',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain',
   'text/csv',
-  'application/csv',
 ] as const;
+
+export const IMAGE_ATTACHMENT_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+] as const;
+
+const MIME_ALIASES: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/heic-sequence': 'image/heic',
+  'image/heif-sequence': 'image/heif',
+  'application/csv': 'text/csv',
+  'text/comma-separated-values': 'text/csv',
+};
 
 const EXTENSION_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -56,21 +72,30 @@ export function extensionOf(filename: string | null | undefined): string {
   return name.slice(index + 1);
 }
 
-export function inferMimeType(filename?: string | null, mimeType?: string | null): string {
+export function canonicalMimeType(mimeType?: string | null): string {
   const mime = (mimeType ?? '').trim().toLowerCase();
+  return MIME_ALIASES[mime] ?? mime;
+}
+
+export function inferMimeType(filename?: string | null, mimeType?: string | null): string {
+  const mime = canonicalMimeType(mimeType);
   if (mime && mime !== 'application/octet-stream') return mime;
   return EXTENSION_MIME[extensionOf(filename)] ?? mime;
 }
 
 export function isImageMime(mimeType: string | null | undefined): boolean {
-  return (mimeType ?? '').toLowerCase().startsWith('image/');
+  const mime = canonicalMimeType(mimeType);
+  return (IMAGE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime);
+}
+
+export function isImageAttachment(mimeType?: string | null, filename?: string | null): boolean {
+  if (isImageMime(inferMimeType(filename, mimeType))) return true;
+  return ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'].includes(extensionOf(filename));
 }
 
 export function isAllowedAttachmentType(filename?: string | null, mimeType?: string | null): boolean {
   const mime = inferMimeType(filename, mimeType);
-  if ((ALLOWED_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime)) return true;
-  if (mime.startsWith('image/')) return true;
-  return Boolean(EXTENSION_MIME[extensionOf(filename)]);
+  return (ALLOWED_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime);
 }
 
 export function formatFileSize(bytes: number | null | undefined): string {
@@ -88,7 +113,7 @@ export function validateAttachment(input: AttachmentCandidate): AttachmentValida
   if (!isAllowedAttachmentType(filename, mimeType)) {
     return {
       ok: false,
-      message: 'Envie uma imagem, PDF, documento, planilha ou arquivo .txt.',
+      message: 'Envie uma imagem, PDF, documento, planilha, apresentação ou arquivo .txt/.csv.',
     };
   }
   if (sizeBytes <= 0) {
@@ -97,7 +122,7 @@ export function validateAttachment(input: AttachmentCandidate): AttachmentValida
   if (sizeBytes > MAX_ATTACHMENT_BYTES) {
     return {
       ok: false,
-      message: `O arquivo tem ${formatFileSize(sizeBytes)}. O limite é 4 MB.`,
+      message: `O arquivo tem ${formatFileSize(sizeBytes)}. O limite é 3 MB.`,
     };
   }
   return { ok: true, filename, mimeType: mimeType || 'application/octet-stream', sizeBytes };

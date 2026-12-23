@@ -5,7 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
 
-import { stripBase64Payload, validateAttachment } from '@/lib/attachments';
+import { ALLOWED_ATTACHMENT_MIME_TYPES, stripBase64Payload, validateAttachment } from '@/lib/attachments';
 import { buildApiHeaders } from '@/lib/api-headers';
 import { getApiBaseUrl } from '@/services/api';
 
@@ -97,16 +97,7 @@ export async function pickChatImage(source: 'library' | 'camera'): Promise<Picke
 
 export async function pickChatDocument(): Promise<PickedAttachment | null> {
   const result = await DocumentPicker.getDocumentAsync({
-    type: [
-      'application/pdf',
-      'text/plain',
-      'text/csv',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/vnd.ms-excel',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'image/*',
-    ],
+    type: [...ALLOWED_ATTACHMENT_MIME_TYPES],
     copyToCacheDirectory: true,
     multiple: false,
     base64: true,

@@ -1,13 +1,16 @@
 import { apiBaseUrl, buildApiHeaders } from '@/lib/api-headers';
 import type { BillingPayload } from '@/lib/billing';
+import { parseStaffAttendancePayload } from '@/lib/attendance';
 import {
   filterChatMessagesByStudent,
   parentMessageBody,
   parentMessagesPath,
+  parseStaffContactsPayload,
   staffConversationsPath,
   staffMessageBody,
   staffThreadPath,
   type ChatAttachmentFields,
+  type StaffContact,
 } from '@/lib/chat';
 import {
   mobileMeFromAuthAndParent,
@@ -17,6 +20,7 @@ import {
 import { mergeOrganization, organizationFromParentMe } from '@/lib/parent-org';
 import { normalizePoll } from '@/lib/polls';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
+import { parseStaffClassesPayload } from '@/lib/staff-classes';
 
 export class ApiError extends Error {
   status: number;
@@ -182,6 +186,7 @@ export type StaffClass = {
   id: string;
   name: string;
   grade?: string | null;
+  students: StaffStudent[];
 };
 
 export type StaffStudent = {
@@ -194,12 +199,15 @@ export type StaffStudent = {
 
 export type StaffAttendanceRow = {
   id?: string | null;
+  record_id?: string | null;
   student_id: string;
   class_id?: string | null;
   recorded_date?: string | null;
-  status: string;
+  status: string | null;
   notes?: string | null;
 };
+
+export type { StaffContact };
 
 export type StaffOccurrence = {
   id: string;
@@ -787,53 +795,11 @@ export async function sendStaffMessage(
 export async function fetchStaffClasses(): Promise<StaffClass[]> {
   try {
     const payload = await requestWithFallback<unknown>('/api/staff/classes', ['/api/entities/Class?sort=name&limit=200']);
-    return asArrayPayload<Record<string, unknown>>(payload).map((row) => ({
-      id: String(row.id ?? ''),
-      name: String(row.name ?? 'Turma'),
-      grade: (row.grade as string | null) ?? null,
-    })).filter((row) => row.id);
+    return parseStaffClassesPayload(payload);
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return [];
     throw error;
   }
-}
-
-export async function fetchStaffStudents(classId?: string | null): Promise<StaffStudent[]> {
-  const query = classId ? `?class_id=${encodeURIComponent(classId)}` : '';
-  try {
-    const payload = await apiRequest<unknown>(`/api/staff/students${query}`);
-    return asArrayPayload<Record<string, unknown>>(payload).map((row) => ({
-      id: String(row.id ?? row.student_id ?? ''),
-      name: String(row.name ?? row.student_name ?? 'Aluno'),
-      class_id: (row.class_id as string | null) ?? classId ?? null,
-      class_name: (row.class_name as string | null) ?? null,
-      photo_url: (row.photo_url as string | null) ?? null,
-    })).filter((row) => row.id);
-  } catch (error) {
-    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
-  }
-
-  if (!classId) return [];
-  const [enrollments, students] = await Promise.all([
-    apiRequest<unknown>(`/api/entities/ClassEnrollment?class_id=${encodeURIComponent(classId)}&status=ativo`).catch(() => []),
-    apiRequest<unknown>('/api/entities/Student?status=ativo&limit=500').catch(() => []),
-  ]);
-  const names = new Map(
-    asArrayPayload<Record<string, unknown>>(students).map((row) => [String(row.id ?? ''), String(row.name ?? 'Aluno')]),
-  );
-  return asArrayPayload<Record<string, unknown>>(enrollments)
-    .map((row) => {
-      const id = String(row.student_id ?? '');
-      return {
-        id,
-        name: names.get(id) || 'Aluno',
-        class_id: classId,
-        class_name: null,
-        photo_url: null,
-      };
-    })
-    .filter((row) => row.id)
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
 export async function fetchStaffDailyAgenda(classId: string, date: string): Promise<DailyAgendaEntry[]> {
@@ -868,7 +834,7 @@ export async function saveStaffDailyAgenda(input: {
 export async function fetchStaffAttendance(classId: string, date: string): Promise<StaffAttendanceRow[]> {
   const query = `class_id=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`;
   try {
-    return asArrayPayload<StaffAttendanceRow>(
+    return parseStaffAttendancePayload(
       await requestWithFallback(`/api/staff/attendance?${query}`, [
         `/api/entities/AttendanceRecord?class_id=${encodeURIComponent(classId)}&recorded_date=${encodeURIComponent(date)}`,
       ]),
@@ -879,10 +845,15 @@ export async function fetchStaffAttendance(classId: string, date: string): Promi
   }
 }
 
+export async function fetchStaffContacts(): Promise<StaffContact[]> {
+  const payload = await apiRequest<unknown>('/api/parent-messages/contacts');
+  return parseStaffContactsPayload(payload);
+}
+
 export async function saveStaffAttendance(input: {
   class_id: string;
   date: string;
-  records: { student_id: string; status: string; id?: string | null }[];
+  records: { student_id: string; status: string; id?: string | null; record_id?: string | null }[];
 }): Promise<void> {
   try {
     await apiRequest('/api/staff/attendance', { method: 'POST', body: input });
@@ -892,8 +863,9 @@ export async function saveStaffAttendance(input: {
   }
 
   for (const record of input.records) {
-    if (record.id) {
-      await apiRequest(`/api/entities/AttendanceRecord/${record.id}`, {
+    const recordId = record.record_id ?? record.id;
+    if (recordId) {
+      await apiRequest(`/api/entities/AttendanceRecord/${recordId}`, {
         method: 'PATCH',
         body: { status: record.status },
       }).catch(async (error) => {
