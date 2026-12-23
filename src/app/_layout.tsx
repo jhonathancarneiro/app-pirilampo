@@ -41,13 +41,18 @@ function Gate({
   router: ReturnType<typeof useRouter>;
 }) {
   const { colors, scheme } = useAppTheme();
+  const { mode } = useAppState();
 
   useEffect(() => {
     if (!ready) return;
-    const onLogin = segments[0] === 'login';
+    const root = segments[0];
+    const onLogin = root === 'login';
     if (!token && !onLogin) router.replace('/login');
     if (token && onLogin) router.replace('/');
-  }, [ready, token, segments, router]);
+    if (!token) return;
+    if (mode === 'staff' && root === '(tabs)') router.replace('/(staff)/chat');
+    if (mode === 'parent' && (root === '(staff)' || root === 'staff')) router.replace('/(tabs)');
+  }, [ready, token, segments, router, mode]);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();
@@ -63,6 +68,9 @@ function Gate({
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Screen name="login" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="(staff)" />
+        <Stack.Screen name="staff/thread" />
+        <Stack.Screen name="perfil" />
       </Stack>
     </>
   );

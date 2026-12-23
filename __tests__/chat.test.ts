@@ -23,6 +23,7 @@ describe('chat do responsável', () => {
 
   it('filtra e envia mensagens com student_id', () => {
     expect(parentMessagesPath('aluno-2')).toBe('/api/parent/messages?student_id=aluno-2');
+    expect(parentMessagesPath('aluno-2', true)).toBe('/api/parent/messages?student_id=aluno-2&mark_read=true');
     expect(parentMessagesPath()).toBe('/api/parent/messages');
     expect(parentMessageBody('Oi, escola', 'aluno-2')).toEqual({
       body: 'Oi, escola',

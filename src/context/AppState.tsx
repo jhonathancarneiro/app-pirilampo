@@ -8,9 +8,21 @@ import {
   type ReactNode,
 } from 'react';
 
-import { canReceiveMessages, canViewFinance } from '@/lib/permissions';
-import type { ThemePreference } from '@/lib/session-model';
 import {
+  canSwitchMode,
+  canSwitchSchoolOrMode,
+  membershipForOrganization,
+  organizationsForMode,
+  resolveActiveOrganizationId,
+  resolveInitialMode,
+  type MobileMeResponse,
+  type StaffMembership,
+} from '@/lib/mobile-me';
+import { canReceiveMessages, canViewFinance } from '@/lib/permissions';
+import type { AppMode, ThemePreference } from '@/lib/session-model';
+import type { StaffPermissions } from '@/lib/staff-permissions';
+import {
+  fetchMobileMe,
   fetchParentProfile,
   fetchUnreadCounts,
   login as apiLogin,
@@ -24,6 +36,7 @@ import {
   clearSession,
   loadSession,
   saveActiveContext,
+  saveAppMode,
   saveThemePreference,
   saveToken,
 } from '@/services/session';
@@ -32,19 +45,28 @@ import { registerForPush, unregisterPush } from '@/services/push';
 type AppStateValue = {
   ready: boolean;
   token: string | null;
+  mode: AppMode;
+  mobileMe: MobileMeResponse | null;
   profile: ParentMe | null;
   organizations: Organization[];
   children: Child[];
   activeOrganization: Organization | null;
   activeChild: Child | null;
+  staffMembership: StaffMembership | null;
+  staffPermissions: StaffPermissions | null;
   canFinance: boolean;
   canChat: boolean;
+  canSwitchProfile: boolean;
+  canSwitchContext: boolean;
   unread: UnreadCounts | null;
   themePreference: ThemePreference;
   error: string | null;
+  contextEpoch: number;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   selectChild: (organizationId: string, studentId: string) => Promise<void>;
+  selectOrganization: (organizationId: string) => Promise<void>;
+  selectMode: (mode: AppMode) => Promise<void>;
   refreshProfile: () => Promise<void>;
   refreshUnread: () => Promise<void>;
   setThemePreference: (preference: ThemePreference) => Promise<void>;
@@ -63,17 +85,32 @@ const EMPTY_UNREAD: UnreadCounts = {
   total: 0,
 };
 
+function toOrganizations(me: MobileMeResponse, mode: AppMode): Organization[] {
+  return organizationsForMode(me, mode).map((org) => ({
+    id: org.id,
+    name: org.name,
+    slug: org.slug ?? null,
+    logo_url: org.logo_url ?? null,
+  }));
+}
+
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const [mode, setMode] = useState<AppMode>('parent');
+  const [mobileMe, setMobileMe] = useState<MobileMeResponse | null>(null);
   const [profile, setProfile] = useState<ParentMe | null>(null);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [studentId, setStudentId] = useState<string | null>(null);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [unread, setUnread] = useState<UnreadCounts | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [contextEpoch, setContextEpoch] = useState(0);
 
-  const organizations = useMemo(() => profile?.organizations ?? [], [profile]);
+  const organizations = useMemo(
+    () => (mobileMe ? toOrganizations(mobileMe, mode) : profile?.organizations ?? []),
+    [mobileMe, mode, profile],
+  );
   const allChildren = useMemo(() => profile?.children ?? [], [profile]);
 
   const activeOrganization = useMemo(() => {
@@ -89,41 +126,78 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return scopedChildren.find((child) => child.student_id === studentId) ?? scopedChildren[0] ?? null;
   }, [scopedChildren, studentId]);
 
-  const canFinance = canViewFinance(allChildren, activeOrganization?.id);
-  const canChat = canReceiveMessages(allChildren, activeOrganization?.id, activeChild?.student_id);
+  const staffMembership = membershipForOrganization(mobileMe, activeOrganization?.id);
+  const staffPermissions = staffMembership?.permissions ?? null;
+  const canFinance = mode === 'parent' && canViewFinance(allChildren, activeOrganization?.id);
+  const canChat =
+    mode === 'staff'
+      ? staffPermissions?.can_chat !== false
+      : canReceiveMessages(allChildren, activeOrganization?.id, activeChild?.student_id);
+  const canSwitchProfile = canSwitchMode(mobileMe);
+  const canSwitchContext = canSwitchSchoolOrMode(mobileMe);
 
-  const applyProfile = useCallback(async (nextToken: string, preferredOrg?: string | null, preferredStudent?: string | null) => {
-    const nextProfile = await fetchParentProfile(nextToken);
-    const org =
-      nextProfile.organizations.find((item) => item.id === preferredOrg) ??
-      nextProfile.organizations[0] ??
-      null;
-    const kids = nextProfile.children.filter((child) => !org || child.organization_id === org.id);
-    const child = kids.find((item) => item.student_id === preferredStudent) ?? kids[0] ?? null;
-    setProfile(nextProfile);
-    setOrganizationId(org?.id ?? null);
-    setStudentId(child?.student_id ?? null);
-    setApiSession(nextToken, org?.id ?? null);
-    if (org?.id && child?.student_id) {
-      await saveActiveContext(org.id, child.student_id);
-    }
-    return { org, child };
+  const bumpContext = useCallback(() => {
+    setUnread(null);
+    setContextEpoch((value) => value + 1);
   }, []);
 
+  const applySession = useCallback(
+    async (
+      nextToken: string,
+      preferred?: {
+        mode?: AppMode | null;
+        organizationId?: string | null;
+        studentId?: string | null;
+      },
+    ) => {
+      const me = await fetchMobileMe(nextToken, preferred?.organizationId);
+      const nextMode = resolveInitialMode(me, preferred?.mode);
+      const nextOrgId = resolveActiveOrganizationId(me, nextMode, preferred?.organizationId);
+      setMobileMe(me);
+      setMode(nextMode);
+      setOrganizationId(nextOrgId);
+      setApiSession(nextToken, nextOrgId);
+      await saveAppMode(nextMode);
+
+      let nextProfile: ParentMe | null = null;
+      let nextStudentId: string | null = null;
+      if (nextMode === 'parent' && me.has_parent_access) {
+        try {
+          nextProfile = await fetchParentProfile(nextToken);
+          const kids = nextProfile.children.filter((child) => !nextOrgId || child.organization_id === nextOrgId);
+          const child = kids.find((item) => item.student_id === preferred?.studentId) ?? kids[0] ?? null;
+          nextStudentId = child?.student_id ?? null;
+        } catch {
+          nextProfile = null;
+        }
+      }
+      setProfile(nextProfile);
+      setStudentId(nextStudentId);
+      if (nextOrgId) {
+        await saveActiveContext(nextOrgId, nextStudentId, nextMode);
+      }
+      return { me, mode: nextMode, organizationId: nextOrgId };
+    },
+    [],
+  );
+
   const refreshUnread = useCallback(async () => {
-    if (!token || !organizationId) return;
+    if (!token || !organizationId || mode !== 'parent') {
+      setUnread(EMPTY_UNREAD);
+      return;
+    }
     try {
       setUnread(await fetchUnreadCounts());
     } catch {
       setUnread(EMPTY_UNREAD);
     }
-  }, [token, organizationId]);
+  }, [token, organizationId, mode]);
 
   const refreshProfile = useCallback(async () => {
     if (!token) return;
-    await applyProfile(token, organizationId, studentId);
+    await applySession(token, { mode, organizationId, studentId });
     await refreshUnread();
-  }, [token, organizationId, studentId, applyProfile, refreshUnread]);
+  }, [token, mode, organizationId, studentId, applySession, refreshUnread]);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,7 +209,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (session.token) {
           setToken(session.token);
           setApiSession(session.token, session.organizationId);
-          await applyProfile(session.token, session.organizationId, session.studentId);
+          await applySession(session.token, {
+            mode: session.mode,
+            organizationId: session.organizationId,
+            studentId: session.studentId,
+          });
         }
       } catch (err) {
         if (!cancelled) {
@@ -143,6 +221,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           await clearSession();
           setToken(null);
           setProfile(null);
+          setMobileMe(null);
         }
       } finally {
         if (!cancelled) setReady(true);
@@ -151,7 +230,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applyProfile]);
+  }, [applySession]);
 
   useEffect(() => {
     if (token && organizationId) {
@@ -161,7 +240,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [token, organizationId, studentId, refreshUnread]);
+  }, [token, organizationId, studentId, mode, refreshUnread]);
 
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
@@ -169,13 +248,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     await saveToken(nextToken);
     setToken(nextToken);
     setApiSession(nextToken, null);
-    const { org } = await applyProfile(nextToken);
-    try {
-      await registerForPush(org?.id ?? null);
-    } catch {
-      // Push é complementar; o login segue mesmo sem token.
+    const { organizationId: orgId, mode: nextMode } = await applySession(nextToken);
+    if (nextMode === 'parent') {
+      try {
+        await registerForPush(orgId ?? null);
+      } catch {
+        // Push é complementar; o login segue mesmo sem token.
+      }
     }
-  }, [applyProfile]);
+  }, [applySession]);
 
   const logout = useCallback(async () => {
     try {
@@ -187,17 +268,65 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setApiSession(null, null);
     setToken(null);
     setProfile(null);
+    setMobileMe(null);
     setOrganizationId(null);
     setStudentId(null);
     setUnread(null);
+    setMode('parent');
   }, []);
 
   const selectChild = useCallback(async (nextOrgId: string, nextStudentId: string) => {
     setOrganizationId(nextOrgId);
     setStudentId(nextStudentId);
     setApiSession(token, nextOrgId);
-    await saveActiveContext(nextOrgId, nextStudentId);
-  }, [token]);
+    await saveActiveContext(nextOrgId, nextStudentId, mode);
+    bumpContext();
+  }, [token, mode, bumpContext]);
+
+  const selectOrganization = useCallback(async (nextOrgId: string) => {
+    if (!mobileMe) return;
+    const nextMode = mode;
+    const orgId = resolveActiveOrganizationId(mobileMe, nextMode, nextOrgId);
+    setOrganizationId(orgId);
+    setApiSession(token, orgId);
+    if (nextMode === 'parent' && profile) {
+      const kids = profile.children.filter((child) => child.organization_id === orgId);
+      const child = kids[0] ?? null;
+      setStudentId(child?.student_id ?? null);
+      if (orgId) await saveActiveContext(orgId, child?.student_id ?? null, nextMode);
+    } else if (orgId) {
+      setStudentId(null);
+      await saveActiveContext(orgId, null, nextMode);
+    }
+    bumpContext();
+  }, [mobileMe, mode, token, profile, bumpContext]);
+
+  const selectMode = useCallback(async (nextMode: AppMode) => {
+    if (!mobileMe || !token) return;
+    const orgId = resolveActiveOrganizationId(mobileMe, nextMode, organizationId);
+    setMode(nextMode);
+    setOrganizationId(orgId);
+    setApiSession(token, orgId);
+    await saveAppMode(nextMode);
+
+    if (nextMode === 'parent' && mobileMe.has_parent_access) {
+      try {
+        const nextProfile = profile ?? (await fetchParentProfile(token));
+        setProfile(nextProfile);
+        const kids = nextProfile.children.filter((child) => !orgId || child.organization_id === orgId);
+        const child = kids.find((item) => item.student_id === studentId) ?? kids[0] ?? null;
+        setStudentId(child?.student_id ?? null);
+        if (orgId) await saveActiveContext(orgId, child?.student_id ?? null, nextMode);
+      } catch {
+        setProfile(null);
+        setStudentId(null);
+      }
+    } else {
+      setStudentId(null);
+      if (orgId) await saveActiveContext(orgId, null, nextMode);
+    }
+    bumpContext();
+  }, [mobileMe, token, organizationId, profile, studentId, bumpContext]);
 
   const setThemePreference = useCallback(async (preference: ThemePreference) => {
     setThemePreferenceState(preference);
@@ -208,19 +337,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       token,
+      mode,
+      mobileMe,
       profile,
       organizations,
       children: allChildren,
       activeOrganization,
       activeChild,
+      staffMembership,
+      staffPermissions,
       canFinance,
       canChat,
+      canSwitchProfile,
+      canSwitchContext,
       unread,
       themePreference,
       error,
+      contextEpoch,
       login,
       logout,
       selectChild,
+      selectOrganization,
+      selectMode,
       refreshProfile,
       refreshUnread,
       setThemePreference,
@@ -228,19 +366,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [
       ready,
       token,
+      mode,
+      mobileMe,
       profile,
       organizations,
       allChildren,
       activeOrganization,
       activeChild,
+      staffMembership,
+      staffPermissions,
       canFinance,
       canChat,
+      canSwitchProfile,
+      canSwitchContext,
       unread,
       themePreference,
       error,
+      contextEpoch,
       login,
       logout,
       selectChild,
+      selectOrganization,
+      selectMode,
       refreshProfile,
       refreshUnread,
       setThemePreference,

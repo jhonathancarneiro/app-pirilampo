@@ -29,7 +29,7 @@ function subjectName(subject: ReportCard['grades'][number]['subject']): string {
 
 export default function AgendaScreen() {
   const { colors } = useAppTheme();
-  const { activeChild, token, activeOrganization } = useAppState();
+  const { activeChild, token, activeOrganization, contextEpoch } = useAppState();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const [tab, setTab] = useState<AgendaTab>(() => resolveAgendaTab(params.tab));
   const [date, setDate] = useState(todayISO());
@@ -76,7 +76,7 @@ export default function AgendaScreen() {
       void load();
     }, 0);
     return () => clearTimeout(timer);
-  }, [load]);
+  }, [load, contextEpoch]);
 
   const latestPeriod = report?.periods?.[report.periods.length - 1];
   const grades = (report?.grades ?? []).filter((grade) => !latestPeriod || grade.grading_period_id === latestPeriod.id);

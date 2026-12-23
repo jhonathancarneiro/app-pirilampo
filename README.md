@@ -1,6 +1,6 @@
-# Pirilampo Família — app mobile dos pais
+# Pirilampo — app mobile multi-perfil
 
-Aplicativo **React Native + Expo + TypeScript** (Expo Router) para responsáveis acompanharem o dia a dia escolar, comunicados, boletim e mensalidades. Um único app **multi-escola** para iOS e Android, com a identidade visual **v3.0** (Manhã Escolar e Noite Acolhedora).
+Aplicativo **React Native + Expo + TypeScript** (Expo Router) para responsáveis e equipe da escola. Um único app **multi-escola** para iOS e Android, com a identidade visual **v3.0** (Manhã Escolar e Noite Acolhedora).
 
 ## Pré-requisitos
 
@@ -51,31 +51,33 @@ Depois:
 npm test
 npm run typecheck
 npm run lint
+npx expo export --platform web
 ```
 
 ## Estrutura
 
 ```text
-src/app/                 # rotas Expo Router (login + abas)
-src/app/(tabs)/          # Início, Agenda, Mensagens, Financeiro, Perfil
+src/app/                 # rotas Expo Router (login, pais, equipe)
+src/app/(tabs)/          # Modo Pais: Início, Agenda, Mensagens, Financeiro, Perfil
+src/app/(staff)/         # Modo Equipe: Chat, Agenda, Chamada, Ocorrências, Comunicados
 src/theme/tokens.ts      # design system v3.0 (cores, 12 badges, tipografia)
-src/services/api.ts      # cliente HTTP tipado (Bearer + x-organization-id)
-src/services/session.ts  # JWT, escola e filho no armazenamento seguro
-src/lib/                 # permissões, cobranças, formatação, push
-src/components/          # cabeçalho multi-escola, badges, sheet Pix
+src/services/api.ts      # cliente HTTP tipado (Bearer + X-Organization-Id)
+src/services/session.ts  # JWT, modo, escola e filho no armazenamento seguro
+src/lib/                 # permissões, anexos, Visualizado, enquetes
+src/components/          # cabeçalho multi-escola/perfil, chat, badges
 __tests__/               # testes unitários
 ```
 
 ## Navegação
 
-- **Login** (`/login`): e-mail e senha do responsável
-- **Início**: saudação, atalhos em 1 toque, agenda do dia, comunicados e próxima cobrança
-- **Agenda**: Diário, Boletim (PDF), Tarefas e Ocorrências
-- **Mensagens**: Comunicados/enquetes e Chat
-- **Financeiro**: mensalidades e cobranças avulsas, Pix e boleto — oculto quando o responsável não é financeiro na escola ativa
-- **Perfil**: escolas, tema (Automático / Claro / Escuro), preferências de push e sair
+- **Login** (`/login`): e-mail e senha. Depois da autenticação o app chama `GET /api/mobile/me` (com fallback para `GET /api/auth/me` + `GET /api/parent/me`).
+- **Modo Pais**: Início, Agenda, Mensagens (comunicados + chat com anexos), Financeiro e Perfil.
+- **Modo Equipe**: Chat, Agenda diária, Chamada, Ocorrências e Comunicados. Perfil e troca de modo/escola ficam no cabeçalho.
+- Contas com os dois vínculos alternam **Modo Pais ↔ Modo Equipe** no bottom sheet do cabeçalho e no Perfil.
 
-A escola ativa vai no header `x-organization-id`. A sessão (token, escola e filho) fica no `expo-secure-store`.
+A escola ativa vai no header `X-Organization-Id`. A sessão (token, modo, escola e filho) fica no `expo-secure-store`.
+
+No chat dos pais o app marca as mensagens como lidas e **não** mostra “Visualizado”. No Modo Equipe, mensagens da escola exibem **Visualizado às HH:mm** quando `read_by_parent_at` estiver preenchido. Anexos têm limite de **4 MB** no cliente.
 
 ## Tema
 

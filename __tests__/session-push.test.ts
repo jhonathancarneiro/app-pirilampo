@@ -15,6 +15,7 @@ describe('sessão e preferências de push', () => {
   it('considera a sessão ativa só com token', () => {
     expect(isSessionActive(emptySession())).toBe(false);
     expect(isSessionActive({ ...emptySession(), token: 'abc' })).toBe(true);
+    expect(emptySession().mode).toBeNull();
   });
 
   it('resolve tema automático, claro e escuro', () => {
