@@ -7,10 +7,10 @@ import { ClassDateBar } from '@/components/ClassDateBar';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
 import { todayISO } from '@/lib/format';
+import { studentsForClass } from '@/lib/staff-classes';
 import {
   fetchStaffClasses,
   fetchStaffDailyAgenda,
-  fetchStaffStudents,
   saveStaffDailyAgenda,
   type DailyAgendaEntry,
   type StaffClass,
@@ -57,18 +57,15 @@ export default function StaffAgendaScreen() {
     }
     setLoading(true);
     try {
-      const [roster, agenda] = await Promise.all([
-        fetchStaffStudents(classId),
-        fetchStaffDailyAgenda(classId, date),
-      ]);
-      setStudents(roster);
+      const agenda = await fetchStaffDailyAgenda(classId, date);
+      setStudents(studentsForClass(classes, classId));
       setEntries(agenda);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar a agenda.');
     } finally {
       setLoading(false);
     }
-  }, [classId, date]);
+  }, [classId, date, classes]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

@@ -7,11 +7,11 @@ import { ClassDateBar } from '@/components/ClassDateBar';
 import { Card, EmptyState, IconBadge, LoadingBlock, PrimaryButton, Segmented } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
 import { formatDateBR, todayISO } from '@/lib/format';
+import { studentsForClass } from '@/lib/staff-classes';
 import {
   createStaffOccurrence,
   fetchStaffClasses,
   fetchStaffOccurrences,
-  fetchStaffStudents,
   type StaffClass,
   type StaffOccurrence,
   type StaffStudent,
@@ -42,10 +42,8 @@ export default function StaffOccurrencesScreen() {
       const nextClass = classId && classRows.some((row) => row.id === classId) ? classId : classRows[0]?.id ?? null;
       setClassId(nextClass);
       if (nextClass) {
-        const [roster, occurrences] = await Promise.all([
-          fetchStaffStudents(nextClass),
-          fetchStaffOccurrences({ classId: nextClass }),
-        ]);
+        const roster = studentsForClass(classRows, nextClass);
+        const occurrences = await fetchStaffOccurrences({ classId: nextClass });
         setStudents(roster);
         setStudentId((current) => current && roster.some((row) => row.id === current) ? current : roster[0]?.id ?? null);
         setRows(occurrences);

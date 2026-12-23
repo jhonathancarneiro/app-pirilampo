@@ -130,3 +130,61 @@ export function filterStaffConversations<T extends StaffConversationLike>(
       .includes(needle),
   );
 }
+
+export type StaffContact = {
+  class_id: string | null;
+  class_name: string | null;
+  student_id: string;
+  student_name: string;
+  guardian_id: string;
+  guardian_name: string;
+  guardian_relationship: string | null;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+function asText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+export function parseStaffContactsPayload(payload: unknown): StaffContact[] {
+  const record = asRecord(payload);
+  const rows = Array.isArray(payload)
+    ? payload
+    : record && Array.isArray(record.contacts)
+      ? record.contacts
+      : [];
+
+  const parsed: StaffContact[] = [];
+  for (const row of rows) {
+    const item = asRecord(row);
+    if (!item) continue;
+    const studentId = asText(item.student_id);
+    const guardianId = asText(item.guardian_id);
+    if (!studentId || !guardianId) continue;
+    parsed.push({
+      class_id: asText(item.class_id),
+      class_name: asText(item.class_name),
+      student_id: studentId,
+      student_name: asText(item.student_name) ?? 'Aluno',
+      guardian_id: guardianId,
+      guardian_name: asText(item.guardian_name) ?? 'Responsável',
+      guardian_relationship: asText(item.guardian_relationship),
+    });
+  }
+  return parsed;
+}
+
+export function filterStaffContacts(contacts: StaffContact[], query: string): StaffContact[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return contacts;
+  return contacts.filter((item) =>
+    [item.class_name, item.student_name, item.guardian_name, item.guardian_relationship]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(needle),
+  );
+}

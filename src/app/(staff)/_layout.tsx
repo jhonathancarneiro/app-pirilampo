@@ -1,7 +1,15 @@
-import { Tabs } from 'expo-router';
+import { Tabs, useRouter, useSegments } from 'expo-router';
 import { AlertCircle, ClipboardCheck, Megaphone, MessagesSquare, NotebookPen } from 'lucide-react-native';
+import { useEffect } from 'react';
 import { Text, View } from 'react-native';
 
+import { useAppState } from '@/context/AppState';
+import {
+  firstAllowedStaffTab,
+  isStaffTabName,
+  staffTabHref,
+  staffTabVisibility,
+} from '@/lib/staff-tabs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 function TabIcon({
@@ -44,6 +52,18 @@ function TabIcon({
 
 export default function StaffTabsLayout() {
   const { colors } = useAppTheme();
+  const { staffPermissions } = useAppState();
+  const visibility = staffTabVisibility(staffPermissions);
+  const router = useRouter();
+  const segments = useSegments();
+
+  useEffect(() => {
+    const current = segments[segments.length - 1];
+    if (!isStaffTabName(current)) return;
+    if (visibility[current]) return;
+    router.replace(staffTabHref(firstAllowedStaffTab(staffPermissions)));
+  }, [router, segments, staffPermissions, visibility]);
+
   return (
     <Tabs
       screenOptions={{
@@ -61,6 +81,7 @@ export default function StaffTabsLayout() {
         name="chat"
         options={{
           title: 'Chat',
+          href: visibility.chat ? undefined : null,
           tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Chat" Icon={MessagesSquare} />,
         }}
       />
@@ -68,6 +89,7 @@ export default function StaffTabsLayout() {
         name="agenda"
         options={{
           title: 'Agenda',
+          href: visibility.agenda ? undefined : null,
           tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Agenda" Icon={NotebookPen} />,
         }}
       />
@@ -75,6 +97,7 @@ export default function StaffTabsLayout() {
         name="chamada"
         options={{
           title: 'Chamada',
+          href: visibility.chamada ? undefined : null,
           tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Chamada" Icon={ClipboardCheck} />,
         }}
       />
@@ -82,6 +105,7 @@ export default function StaffTabsLayout() {
         name="ocorrencias"
         options={{
           title: 'Ocorrências',
+          href: visibility.ocorrencias ? undefined : null,
           tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Ocorrências" Icon={AlertCircle} />,
         }}
       />
@@ -89,6 +113,7 @@ export default function StaffTabsLayout() {
         name="comunicados"
         options={{
           title: 'Comunicados',
+          href: visibility.comunicados ? undefined : null,
           tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Avisos" Icon={Megaphone} />,
         }}
       />
