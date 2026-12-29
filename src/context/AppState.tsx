@@ -56,6 +56,8 @@ import {
   saveToken,
 } from '@/services/session';
 import { registerForPush, unregisterPush } from '@/services/push';
+import { isNeonAuthProvider } from '@/lib/auth-provider';
+import { logoutNeon, refreshNeonJwt } from '@/services/neon-auth';
 
 type AppStateValue = {
   ready: boolean;
@@ -249,9 +251,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setThemePreferenceState(session.theme);
         if (session.token) {
-          setToken(session.token);
-          setApiSession(session.token, session.organizationId);
-          await applySession(session.token, {
+          let activeToken = session.token;
+          if (isNeonAuthProvider()) {
+            const refreshed = await refreshNeonJwt();
+            if (refreshed) {
+              activeToken = refreshed;
+              await saveToken(refreshed);
+            }
+          }
+          setToken(activeToken);
+          setApiSession(activeToken, session.organizationId);
+          await applySession(activeToken, {
             mode: session.mode,
             organizationId: session.organizationId,
             studentId: session.studentId,
@@ -301,12 +311,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const subscription = RNAppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && token && mode === 'staff') {
+      if (nextState !== 'active' || !token) return;
+      if (isNeonAuthProvider()) {
+        void refreshNeonJwt().then((refreshed) => {
+          if (!refreshed) return;
+          void saveToken(refreshed);
+          setToken(refreshed);
+          setApiSession(refreshed, organizationId);
+        });
+      }
+      if (mode === 'staff') {
         void retryStaffAccess();
       }
     });
     return () => subscription.remove();
-  }, [token, mode, retryStaffAccess]);
+  }, [token, mode, organizationId, retryStaffAccess]);
 
   const staffPushOrganizationIds = useMemo(
     () => staffChatOrganizationIds(mobileMe?.staff_memberships),
@@ -350,6 +369,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       });
     } catch {
       // segue o logout mesmo se o backend ainda não tiver a rota
+    }
+    if (isNeonAuthProvider()) {
+      await logoutNeon();
     }
     await clearSession();
     setApiSession(null, null);

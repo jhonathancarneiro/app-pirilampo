@@ -64,6 +64,7 @@ export async function clearSession(): Promise<void> {
     secureDelete(SESSION_KEYS.studentId),
     secureDelete(SESSION_KEYS.pushToken),
     secureDelete(SESSION_KEYS.mode),
+    secureDelete(SESSION_KEYS.neonCookie),
   ]);
 }
 

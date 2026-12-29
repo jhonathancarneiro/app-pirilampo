@@ -16,6 +16,7 @@ export const SESSION_KEYS = {
   theme: 'pirilampo.session.theme',
   pushToken: 'pirilampo.session.pushToken',
   mode: 'pirilampo.session.mode',
+  neonCookie: 'pirilampo.session.neonCookie',
 } as const;
 
 export function emptySession(): SessionSnapshot {
