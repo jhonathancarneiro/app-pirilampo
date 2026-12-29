@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card, Field, PrimaryButton } from '@/components/ui';
 import { useAppState } from '@/context/AppState';
 import { getApiBaseUrl } from '@/services/api';
+import { isNeonAuthProvider } from '@/lib/auth-provider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 export default function LoginScreen() {
@@ -89,11 +90,18 @@ export default function LoginScreen() {
             </View>
             {error ? <Text style={{ color: colors.destructive, marginBottom: 12, fontSize: 13 }}>{error}</Text> : null}
             <PrimaryButton label="Entrar no aplicativo" onPress={submit} loading={loading} />
+            {isNeonAuthProvider() ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 12.5, textAlign: 'center', marginTop: 14, lineHeight: 18 }}>
+                Primeiro acesso depois da atualização? Crie uma nova senha.
+              </Text>
+            ) : null}
             <Pressable
-              onPress={() => WebBrowser.openBrowserAsync(getApiBaseUrl())}
+              onPress={() => WebBrowser.openBrowserAsync(`${getApiBaseUrl()}/forgot-password`)}
               style={{ alignItems: 'center', marginTop: 14 }}
             >
-              <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 13 }}>Esqueci minha senha</Text>
+              <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 13 }}>
+                {isNeonAuthProvider() ? 'Criar ou redefinir senha' : 'Esqueci minha senha'}
+              </Text>
             </Pressable>
           </Card>
         </ScrollView>

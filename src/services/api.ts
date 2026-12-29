@@ -1,4 +1,5 @@
 import { apiBaseUrl, buildApiHeaders } from '@/lib/api-headers';
+import { isNeonAuthProvider } from '@/lib/auth-provider';
 import type { BillingPayload } from '@/lib/billing';
 import { parseStaffAttendancePayload } from '@/lib/attendance';
 import {
@@ -429,6 +430,10 @@ async function loginWithSupabase(email: string, password: string): Promise<strin
 export async function login(email: string, password: string): Promise<string> {
   const backendToken = await loginWithBackend(email, password);
   if (backendToken) return backendToken;
+  if (isNeonAuthProvider()) {
+    const { loginWithNeon } = await import('@/services/neon-auth');
+    return loginWithNeon(email, password);
+  }
   return loginWithSupabase(email, password);
 }
 

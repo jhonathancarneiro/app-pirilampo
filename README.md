@@ -22,12 +22,24 @@ cp .env.example .env
 EXPO_PUBLIC_API_URL=https://edufinance-five.vercel.app
 ```
 
-3. O login tenta `POST /api/auth/login`. Enquanto o backend autenticar pelo Supabase Auth, preencha também as variáveis **públicas**:
+3. O login tenta `POST /api/auth/login`. O seletor `EXPO_PUBLIC_AUTH_PROVIDER` começa em `supabase`. Enquanto o backend autenticar pelo Supabase Auth, preencha também as variáveis **públicas**:
 
 ```env
 EXPO_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 ```
+
+Quando o Jhonathan virar a chave no backend, use no app:
+
+```env
+EXPO_PUBLIC_AUTH_PROVIDER=neon
+EXPO_PUBLIC_NEON_AUTH_URL=https://<endpoint>.neonauth.<region>.aws.neon.tech/<dbname>/auth
+EXPO_PUBLIC_AUTH_ORIGIN=https://edufinance-five.vercel.app
+```
+
+O SDK `@neon/auth` 0.10.0 não declara suporte a React Native/Expo: os exports são React, Next e vanilla, e o cliente Managed recusa plugins extras, então `@better-auth/expo` não entra. O app fala com o HTTP do Better Auth em `EXPO_PUBLIC_NEON_AUTH_URL` (`/sign-in/email`, `/get-session`, `/token`, `/sign-out`). O JWT EdDSA de 15 minutos vai no `Authorization` da API. O cookie de sessão fica no armazenamento seguro para renovar o JWT ao reabrir o app. `EXPO_PUBLIC_AUTH_ORIGIN` precisa estar nos domínios confiáveis, porque o Auth recusa `Origin` desconhecida.
+
+As senhas do Supabase não migram. No primeiro acesso depois da atualização, use **Criar ou redefinir senha**.
 
 Nunca coloque service role, senhas ou tokens reais no repositório. O arquivo `.env` está no `.gitignore`.
 
@@ -70,7 +82,7 @@ __tests__/               # testes unitários
 
 ## Navegação
 
-- **Login** (`/login`): e-mail e senha. Depois da autenticação o app chama `GET /api/mobile/me` (com fallback para `GET /api/auth/me` + `GET /api/parent/me`).
+- **Login** (`/login`): e-mail e senha. Com `EXPO_PUBLIC_AUTH_PROVIDER=neon`, o app autentica no Neon Auth e envia o JWT para a API. Depois da autenticação o app chama `GET /api/mobile/me` (com fallback para `GET /api/auth/me` + `GET /api/parent/me`).
 - **Modo Pais**: Início, Agenda, Mensagens (comunicados + chat com anexos), Financeiro e Perfil.
 - **Modo Equipe**: Chat, Agenda diária, Chamada, Ocorrências e Comunicados. Perfil e troca de modo/escola ficam no cabeçalho.
 - Contas com os dois vínculos alternam **Modo Pais ↔ Modo Equipe** no bottom sheet do cabeçalho e no Perfil.
