@@ -6,9 +6,17 @@ import {
   neonAuthOrigin,
   type NeonAuthTokens,
 } from '@/lib/neon-auth-http';
+import { saveToken } from '@/services/session';
 import { secureDelete, secureGet, secureSet } from '@/services/secure-storage';
 
 const COOKIE_KEY = 'pirilampo.session.neonCookie';
+
+export type NeonJwtRefreshResult =
+  | { status: 'ok'; jwt: string }
+  | { status: 'session_expired' }
+  | { status: 'network_error' };
+
+let refreshInFlight: Promise<NeonJwtRefreshResult> | null = null;
 
 function requireAuthUrl(): string {
   const url = neonAuthBaseUrl();
@@ -54,6 +62,48 @@ async function neonFetch(path: string, init: RequestInit): Promise<{ response: R
   const response = await fetch(`${requireAuthUrl()}${path}`, init);
   const payload = await readJson(response);
   return { response, payload };
+}
+
+function isAuthFailureStatus(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
+function isTransientStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function isEmptySession(payload: unknown, headers?: { get(name: string): string | null }): boolean {
+  if (extractNeonJwt(payload, headers)) return false;
+  if (payload == null) return true;
+  if (typeof payload !== 'object') return false;
+  const record = payload as Record<string, unknown>;
+  return record.session == null && record.user == null;
+}
+
+async function persistRefreshedJwt(jwt: string, cookie: string | null): Promise<void> {
+  await saveNeonCookie(cookie);
+  await saveToken(jwt);
+}
+
+async function jwtFromTokenEndpoint(cookie: string): Promise<NeonJwtRefreshResult> {
+  try {
+    const tokenResponse = await neonFetch('/token', {
+      method: 'GET',
+      headers: authHeaders(cookie),
+    });
+    if (!tokenResponse.response.ok) {
+      if (isTransientStatus(tokenResponse.response.status)) return { status: 'network_error' };
+      if (isAuthFailureStatus(tokenResponse.response.status)) return { status: 'session_expired' };
+      return { status: 'session_expired' };
+    }
+    const jwt = extractNeonJwt(tokenResponse.payload, tokenResponse.response.headers);
+    if (!jwt) return { status: 'session_expired' };
+    const nextCookie = extractSessionCookie(tokenResponse.response.headers) || cookie;
+    await persistRefreshedJwt(jwt, nextCookie);
+    return { status: 'ok', jwt };
+  } catch {
+    return { status: 'network_error' };
+  }
 }
 
 async function tokensFromResponse(
@@ -106,21 +156,50 @@ export async function loginWithNeon(email: string, password: string): Promise<st
   return tokens.jwt;
 }
 
-export async function refreshNeonJwt(): Promise<string | null> {
+async function performNeonJwtRefresh(): Promise<NeonJwtRefreshResult> {
   const cookie = await loadNeonCookie();
-  if (!cookie) return null;
+  if (!cookie) return { status: 'session_expired' };
   try {
     const session = await neonFetch('/get-session', {
       method: 'GET',
       headers: authHeaders(cookie),
     });
-    if (!session.response.ok) return null;
-    const tokens = await tokensFromResponse(session.response, session.payload, cookie);
-    await saveNeonCookie(tokens.cookie);
-    return tokens.jwt;
+    if (!session.response.ok) {
+      if (isTransientStatus(session.response.status)) return { status: 'network_error' };
+      return { status: 'session_expired' };
+    }
+    if (isEmptySession(session.payload, session.response.headers)) {
+      return { status: 'session_expired' };
+    }
+    const nextCookie = extractSessionCookie(session.response.headers) || cookie;
+    const jwt = extractNeonJwt(session.payload, session.response.headers);
+    if (jwt) {
+      await persistRefreshedJwt(jwt, nextCookie);
+      return { status: 'ok', jwt };
+    }
+    return jwtFromTokenEndpoint(nextCookie);
   } catch {
-    return null;
+    return { status: 'network_error' };
   }
+}
+
+/** Um único refresh em voo: chamadas simultâneas esperam a mesma Promise. */
+export function refreshNeonJwtShared(): Promise<NeonJwtRefreshResult> {
+  if (!refreshInFlight) {
+    refreshInFlight = performNeonJwtRefresh().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+export async function refreshNeonJwt(): Promise<string | null> {
+  const result = await refreshNeonJwtShared();
+  return result.status === 'ok' ? result.jwt : null;
+}
+
+export function resetNeonJwtRefreshForTests(): void {
+  refreshInFlight = null;
 }
 
 export async function logoutNeon(): Promise<void> {
