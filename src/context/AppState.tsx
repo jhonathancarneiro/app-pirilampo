@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -41,6 +42,8 @@ import {
   fetchUnreadCounts,
   login as apiLogin,
   setApiSession,
+  setNeonJwtListener,
+  setNeonSessionExpiredListener,
   setStaffAccessErrorListener,
   type Child,
   type Organization,
@@ -57,7 +60,11 @@ import {
 } from '@/services/session';
 import { registerForPush, unregisterPush } from '@/services/push';
 import { isNeonAuthProvider } from '@/lib/auth-provider';
-import { logoutNeon, refreshNeonJwt } from '@/services/neon-auth';
+import {
+  NEON_JWT_NETWORK_RETRY_MS,
+  scheduleNeonJwtRefresh,
+} from '@/lib/neon-jwt';
+import { logoutNeon, refreshNeonJwtShared } from '@/services/neon-auth';
 
 type AppStateValue = {
   ready: boolean;
@@ -130,6 +137,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [contextEpoch, setContextEpoch] = useState(0);
   const [staffAccessApiError, setStaffAccessApiError] = useState<StaffAccessApiErrorLike | null>(null);
+  const logoutRef = useRef<() => Promise<void>>(async () => undefined);
+  const loggingOutRef = useRef(false);
 
   const organizations = useMemo(
     () => (mobileMe ? toOrganizations(mobileMe, mode) : profile?.organizations ?? []),
@@ -252,20 +261,39 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setThemePreferenceState(session.theme);
         if (session.token) {
           let activeToken = session.token;
+          let refreshNetworkError = false;
           if (isNeonAuthProvider()) {
-            const refreshed = await refreshNeonJwt();
-            if (refreshed) {
-              activeToken = refreshed;
-              await saveToken(refreshed);
+            const refreshed = await refreshNeonJwtShared();
+            if (refreshed.status === 'ok') {
+              activeToken = refreshed.jwt;
+              await saveToken(refreshed.jwt);
+            } else if (refreshed.status === 'session_expired') {
+              await clearSession();
+              setToken(null);
+              setProfile(null);
+              setMobileMe(null);
+              return;
+            } else {
+              refreshNetworkError = true;
             }
           }
           setToken(activeToken);
           setApiSession(activeToken, session.organizationId);
-          await applySession(activeToken, {
-            mode: session.mode,
-            organizationId: session.organizationId,
-            studentId: session.studentId,
-          });
+          try {
+            await applySession(activeToken, {
+              mode: session.mode,
+              organizationId: session.organizationId,
+              studentId: session.studentId,
+            });
+          } catch (err) {
+            if (refreshNetworkError || err instanceof TypeError) {
+              if (!cancelled) {
+                setError(err instanceof Error ? err.message : 'Não foi possível restaurar a sessão.');
+              }
+              return;
+            }
+            throw err;
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -309,15 +337,78 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return () => setStaffAccessErrorListener(null);
   }, []);
 
+  const applyNeonJwt = useCallback(
+    async (jwt: string) => {
+      await saveToken(jwt);
+      setToken(jwt);
+      setApiSession(jwt, organizationId);
+    },
+    [organizationId],
+  );
+
+  const expireNeonSession = useCallback(async () => {
+    if (loggingOutRef.current) return;
+    await logoutRef.current();
+  }, []);
+
+  useEffect(() => {
+    setNeonJwtListener((jwt) => {
+      void applyNeonJwt(jwt);
+    });
+    setNeonSessionExpiredListener(() => {
+      void expireNeonSession();
+    });
+    return () => {
+      setNeonJwtListener(null);
+      setNeonSessionExpiredListener(null);
+    };
+  }, [applyNeonJwt, expireNeonSession]);
+
+  useEffect(() => {
+    if (!ready || !token || !isNeonAuthProvider()) return undefined;
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const runRefresh = async () => {
+      const refreshed = await refreshNeonJwtShared();
+      if (cancelled) return;
+      if (refreshed.status === 'ok') {
+        await applyNeonJwt(refreshed.jwt);
+        return;
+      }
+      if (refreshed.status === 'session_expired') {
+        await expireNeonSession();
+        return;
+      }
+      retryTimer = setTimeout(() => {
+        void runRefresh();
+      }, NEON_JWT_NETWORK_RETRY_MS);
+    };
+
+    const cancelSchedule = scheduleNeonJwtRefresh({
+      token,
+      refresh: runRefresh,
+    });
+
+    return () => {
+      cancelled = true;
+      cancelSchedule();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [ready, token, applyNeonJwt, expireNeonSession]);
+
   useEffect(() => {
     const subscription = RNAppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active' || !token) return;
       if (isNeonAuthProvider()) {
-        void refreshNeonJwt().then((refreshed) => {
-          if (!refreshed) return;
-          void saveToken(refreshed);
-          setToken(refreshed);
-          setApiSession(refreshed, organizationId);
+        void refreshNeonJwtShared().then((refreshed) => {
+          if (refreshed.status === 'ok') {
+            void applyNeonJwt(refreshed.jwt);
+            return;
+          }
+          if (refreshed.status === 'session_expired') {
+            void expireNeonSession();
+          }
         });
       }
       if (mode === 'staff') {
@@ -325,7 +416,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
     });
     return () => subscription.remove();
-  }, [token, mode, organizationId, retryStaffAccess]);
+  }, [token, mode, organizationId, retryStaffAccess, applyNeonJwt, expireNeonSession]);
 
   const staffPushOrganizationIds = useMemo(
     () => staffChatOrganizationIds(mobileMe?.staff_memberships),
@@ -361,29 +452,39 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [applySession]);
 
   const logout = useCallback(async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
     try {
-      await unregisterPush({
-        hasParentAccess: hasParentPushAccess,
-        parentOrganizationId: parentPushOrgId,
-        staffChatOrganizationIds: staffPushOrganizationIds,
-      });
-    } catch {
-      // segue o logout mesmo se o backend ainda não tiver a rota
+      try {
+        await unregisterPush({
+          hasParentAccess: hasParentPushAccess,
+          parentOrganizationId: parentPushOrgId,
+          staffChatOrganizationIds: staffPushOrganizationIds,
+        });
+      } catch {
+        // segue o logout mesmo se o backend ainda não tiver a rota
+      }
+      if (isNeonAuthProvider()) {
+        await logoutNeon();
+      }
+      await clearSession();
+      setApiSession(null, null);
+      setToken(null);
+      setProfile(null);
+      setMobileMe(null);
+      setOrganizationId(null);
+      setStudentId(null);
+      setUnread(null);
+      setMode('parent');
+      setStaffAccessApiError(null);
+    } finally {
+      loggingOutRef.current = false;
     }
-    if (isNeonAuthProvider()) {
-      await logoutNeon();
-    }
-    await clearSession();
-    setApiSession(null, null);
-    setToken(null);
-    setProfile(null);
-    setMobileMe(null);
-    setOrganizationId(null);
-    setStudentId(null);
-    setUnread(null);
-    setMode('parent');
-    setStaffAccessApiError(null);
   }, [hasParentPushAccess, parentPushOrgId, staffPushOrganizationIds]);
+
+  useEffect(() => {
+    logoutRef.current = logout;
+  }, [logout]);
 
   const selectChild = useCallback(async (nextOrgId: string, nextStudentId: string) => {
     setOrganizationId(nextOrgId);

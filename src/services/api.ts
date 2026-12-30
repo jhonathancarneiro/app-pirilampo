@@ -278,10 +278,34 @@ type RequestOptions = {
 
 let runtimeToken: string | null = null;
 let runtimeOrganizationId: string | null = null;
+let neonAuthRetryBlocked = false;
+
+type NeonJwtListener = (jwt: string) => void;
+type NeonSessionExpiredListener = () => void;
+
+let neonJwtListener: NeonJwtListener | null = null;
+let neonSessionExpiredListener: NeonSessionExpiredListener | null = null;
 
 export function setApiSession(token: string | null, organizationId: string | null) {
   runtimeToken = token;
   runtimeOrganizationId = organizationId;
+  if (token) neonAuthRetryBlocked = false;
+}
+
+export function setNeonJwtListener(listener: NeonJwtListener | null) {
+  neonJwtListener = listener;
+}
+
+export function setNeonSessionExpiredListener(listener: NeonSessionExpiredListener | null) {
+  neonSessionExpiredListener = listener;
+}
+
+export function resetApiAuthForTests() {
+  runtimeToken = null;
+  runtimeOrganizationId = null;
+  neonAuthRetryBlocked = false;
+  neonJwtListener = null;
+  neonSessionExpiredListener = null;
 }
 
 export function getApiBaseUrl(): string {
@@ -325,7 +349,33 @@ function rethrowIfStaffAccessBlock(error: unknown): void {
   }
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function retryNeonRequestAfterRefresh<T>(
+  path: string,
+  options: RequestOptions,
+): Promise<{ retried: true; value: T } | { retried: false }> {
+  if (!isNeonAuthProvider() || neonAuthRetryBlocked) return { retried: false };
+  const { refreshNeonJwtShared } = await import('@/services/neon-auth');
+  const refreshed = await refreshNeonJwtShared();
+  if (refreshed.status === 'ok') {
+    runtimeToken = refreshed.jwt;
+    neonJwtListener?.(refreshed.jwt);
+    return {
+      retried: true,
+      value: await apiRequestInternal<T>(path, { ...options, token: refreshed.jwt }, true),
+    };
+  }
+  if (refreshed.status === 'session_expired') {
+    neonAuthRetryBlocked = true;
+    neonSessionExpiredListener?.();
+  }
+  return { retried: false };
+}
+
+async function apiRequestInternal<T>(
+  path: string,
+  options: RequestOptions,
+  retriedAuth: boolean,
+): Promise<T> {
   const token = options.token === undefined ? runtimeToken : options.token;
   const organizationId =
     options.organizationId === undefined ? runtimeOrganizationId : options.organizationId;
@@ -340,6 +390,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   });
 
   if (!response.ok) {
+    if (response.status === 401 && !retriedAuth && token) {
+      const retried = await retryNeonRequestAfterRefresh<T>(path, options);
+      if (retried.retried) return retried.value;
+    }
     const error = await parseError(response);
     if (error.status === 403 && isStaffAccessBlockError(error)) {
       staffAccessErrorListener?.(error);
@@ -358,6 +412,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const text = await response.text();
   if (!text) return undefined as T;
   return JSON.parse(text) as T;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return apiRequestInternal(path, options, false);
 }
 
 function asArray<T>(value: unknown): T[] {
