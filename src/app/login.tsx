@@ -95,12 +95,15 @@ export default function LoginScreen() {
                 Primeiro acesso depois da atualização? Crie uma nova senha.
               </Text>
             ) : null}
+            <Text style={{ color: colors.mutedForeground, fontSize: 12.5, textAlign: 'center', marginTop: 14, lineHeight: 18 }}>
+              Se você é responsável, use o link do convite recebido por e-mail. A escola envia esse convite; o responsável não cria a conta sozinho.
+            </Text>
             <Pressable
               onPress={() => WebBrowser.openBrowserAsync(`${getApiBaseUrl()}/forgot-password`)}
               style={{ alignItems: 'center', marginTop: 14 }}
             >
               <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 13 }}>
-                {isNeonAuthProvider() ? 'Criar ou redefinir senha' : 'Esqueci minha senha'}
+                {isNeonAuthProvider() ? 'Redefinir senha' : 'Esqueci minha senha'}
               </Text>
             </Pressable>
           </Card>
