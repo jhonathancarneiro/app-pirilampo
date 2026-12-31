@@ -39,7 +39,7 @@ EXPO_PUBLIC_AUTH_ORIGIN=https://edufinance-five.vercel.app
 
 O SDK `@neon/auth` 0.10.0 não declara suporte a React Native/Expo: os exports são React, Next e vanilla, e o cliente Managed recusa plugins extras, então `@better-auth/expo` não entra. O app fala com o HTTP do Better Auth em `EXPO_PUBLIC_NEON_AUTH_URL` (`/sign-in/email`, `/get-session`, `/token`, `/sign-out`). O JWT EdDSA de 15 minutos vai no `Authorization` da API. O cookie de sessão fica no armazenamento seguro para renovar o JWT ao reabrir o app. `EXPO_PUBLIC_AUTH_ORIGIN` precisa estar nos domínios confiáveis, porque o Auth recusa `Origin` desconhecida.
 
-As senhas do Supabase não migram. No primeiro acesso depois da atualização, use **Criar ou redefinir senha**.
+As senhas do Supabase não migram. No primeiro acesso depois da atualização, use **Redefinir senha**. O responsável entra pelo link do convite recebido por e-mail.
 
 Nunca coloque service role, senhas ou tokens reais no repositório. O arquivo `.env` está no `.gitignore`.
 
