@@ -16,7 +16,6 @@ export function buildApiHeaders(input: HeaderInput = {}): Record<string, string>
     headers.Authorization = `Bearer ${input.token}`;
   }
   if (input.organizationId) {
-    headers['x-organization-id'] = input.organizationId;
     headers['X-Organization-Id'] = input.organizationId;
   }
   return headers;

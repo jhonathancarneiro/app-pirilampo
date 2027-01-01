@@ -24,7 +24,7 @@ import {
   normalizeMobileMe,
   type MobileMeResponse,
 } from '@/lib/mobile-me';
-import { mergeOrganization, organizationFromParentMe } from '@/lib/parent-org';
+import { mergeOrganization, organizationFromParentMe, organizationsForParentProfile } from '@/lib/parent-org';
 import { normalizePoll } from '@/lib/polls';
 import { normalizePushPreferences, type PushPreferences } from '@/lib/push-preferences';
 import {
@@ -515,11 +515,6 @@ export async function fetchAuthMe(token: string): Promise<{
   };
 }
 
-export async function fetchAuthOrganizations(token: string): Promise<Organization[]> {
-  const payload = await fetchAuthMe(token);
-  return payload.organizations.filter((org) => !org.role || org.role === 'responsavel');
-}
-
 function mapChild(raw: Record<string, unknown>, organization: Organization): Child {
   return {
     student_id: String(raw.student_id ?? raw.id ?? ''),
@@ -537,16 +532,38 @@ function mapChild(raw: Record<string, unknown>, organization: Organization): Chi
   };
 }
 
-export async function fetchParentProfile(token: string): Promise<ParentMe> {
-  let organizations: Organization[] = [];
+async function parentProfileOrganizations(token: string): Promise<Organization[]> {
+  let parentOrganizations: Organization[] = [];
   try {
-    organizations = await fetchAuthOrganizations(token);
-  } catch {
-    organizations = [];
+    const payload = await apiRequest<unknown>('/api/mobile/me', {
+      token,
+      organizationId: null,
+    });
+    parentOrganizations = normalizeMobileMe(payload).parent_organizations;
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) {
+      throw error;
+    }
   }
+
+  let authOrganizations: Organization[] = [];
+  if (parentOrganizations.length === 0) {
+    try {
+      authOrganizations = (await fetchAuthMe(token)).organizations;
+    } catch {
+      authOrganizations = [];
+    }
+  }
+
+  return organizationsForParentProfile(parentOrganizations, authOrganizations) as Organization[];
+}
+
+export async function fetchParentProfile(token: string): Promise<ParentMe> {
+  let organizations = await parentProfileOrganizations(token);
 
   const profiles: ParentMe[] = [];
   const targets = organizations.length > 0 ? organizations : [{ id: '', name: 'Escola' }];
+  let lastClientError: ApiError | null = null;
 
   for (const organization of targets) {
     try {
@@ -589,6 +606,7 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
       });
     } catch (error) {
       if (error instanceof ApiError && (error.status === 403 || error.status === 400)) {
+        lastClientError = error;
         continue;
       }
       throw error;
@@ -596,7 +614,7 @@ export async function fetchParentProfile(token: string): Promise<ParentMe> {
   }
 
   if (profiles.length === 0) {
-    throw new ApiError('Nenhuma escola vinculada a este responsável.', 403);
+    throw lastClientError ?? new ApiError('Nenhuma escola vinculada a este responsável.', 403);
   }
 
   const children = profiles.flatMap((profile) => profile.children);

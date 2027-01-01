@@ -1,5 +1,5 @@
 import { resolveAgendaTab } from '../src/lib/agenda-tab';
-import { mergeOrganization, organizationFromParentMe } from '../src/lib/parent-org';
+import { mergeOrganization, organizationFromParentMe, organizationsForParentProfile } from '../src/lib/parent-org';
 import { resolveExpoProjectId } from '../src/lib/project-id';
 
 describe('contrato complementar com /api/parent/me, push e agenda', () => {
@@ -22,6 +22,17 @@ describe('contrato complementar com /api/parent/me, push e agenda', () => {
       slug: 'aurora',
       logo_url: 'https://example.invalid/logo.png',
     });
+  });
+
+  it('carrega filhos pelas escolas de responsável, mesmo quando o login é da equipe', () => {
+    const orgs = organizationsForParentProfile(
+      [{ id: 'org-1', name: 'Escola Aurora' }],
+      [{ id: 'org-1', name: 'Escola Aurora', role: 'owner' }],
+    );
+    expect(orgs).toEqual([{ id: 'org-1', name: 'Escola Aurora' }]);
+    expect(
+      organizationsForParentProfile([], [{ id: 'org-2', name: 'Escola Horizonte', role: 'owner' }]),
+    ).toEqual([{ id: 'org-2', name: 'Escola Horizonte', role: 'owner' }]);
   });
 
   it('mescla branding na lista de escolas já conhecida', () => {

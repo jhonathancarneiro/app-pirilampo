@@ -29,7 +29,7 @@ function subjectName(subject: ReportCard['grades'][number]['subject']): string {
 
 export default function AgendaScreen() {
   const { colors } = useAppTheme();
-  const { activeChild, token, activeOrganization, contextEpoch } = useAppState();
+  const { activeChild, token, activeOrganization, contextEpoch, error: sessionError } = useAppState();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const [tab, setTab] = useState<AgendaTab>(() => resolveAgendaTab(params.tab));
   const [date, setDate] = useState(todayISO());
@@ -56,7 +56,10 @@ export default function AgendaScreen() {
   }, []);
 
   const load = useCallback(async () => {
-    if (!activeChild) return;
+    if (!activeChild) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -118,6 +121,15 @@ export default function AgendaScreen() {
         />
         {loading ? <LoadingBlock /> : null}
         {error ? <Text style={{ color: colors.destructive }}>{error}</Text> : null}
+        {!loading && !activeChild ? (
+          <EmptyState
+            title="Nenhum filho disponível nesta conta"
+            detail={
+              sessionError ||
+              'O aluno pode estar cadastrado na escola, mas o app só mostra filhos vinculados ao e-mail do login.'
+            }
+          />
+        ) : null}
 
         {tab === 'diario' ? (
           <>

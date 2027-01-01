@@ -21,7 +21,7 @@ import {
   type StaffMembership,
 } from '@/lib/mobile-me';
 import { guardianForOrganization, type GuardianProfile } from '@/lib/parent-guardian';
-import { canReceiveMessages, canViewFinance } from '@/lib/permissions';
+import { canReceiveMessages, canViewFinance, childrenForOrganization } from '@/lib/permissions';
 import { parentPushOrganizationId, staffChatOrganizationIds } from '@/lib/push-token-paths';
 import type { AppMode, ThemePreference } from '@/lib/session-model';
 import {
@@ -151,8 +151,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [organizations, organizationId]);
 
   const scopedChildren = useMemo(() => {
-    if (!activeOrganization) return allChildren;
-    return allChildren.filter((child) => child.organization_id === activeOrganization.id);
+    return childrenForOrganization(allChildren, activeOrganization?.id);
   }, [allChildren, activeOrganization]);
 
   const activeChild = useMemo(() => {
@@ -209,15 +208,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
       let nextProfile: ParentMe | null = null;
       let nextStudentId: string | null = null;
-      if (nextMode === 'parent' && me.has_parent_access) {
+      if (nextMode === 'parent') {
         try {
           nextProfile = await fetchParentProfile(nextToken);
-          const kids = nextProfile.children.filter((child) => !nextOrgId || child.organization_id === nextOrgId);
+          const kids = childrenForOrganization(nextProfile.children, nextOrgId);
           const child = kids.find((item) => item.student_id === preferred?.studentId) ?? kids[0] ?? null;
           nextStudentId = child?.student_id ?? null;
-        } catch {
+          setError(null);
+        } catch (err) {
           nextProfile = null;
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível carregar os filhos vinculados a esta conta.',
+          );
         }
+      } else {
+        setError(null);
       }
       setProfile(nextProfile);
       setStudentId(nextStudentId);
@@ -503,7 +510,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setApiSession(token, orgId);
     setStaffAccessApiError(null);
     if (nextMode === 'parent' && profile) {
-      const kids = profile.children.filter((child) => child.organization_id === orgId);
+      const kids = childrenForOrganization(profile.children, orgId);
       const child = kids[0] ?? null;
       setStudentId(child?.student_id ?? null);
       if (orgId) await saveActiveContext(orgId, child?.student_id ?? null, nextMode);
@@ -523,17 +530,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setStaffAccessApiError(null);
     await saveAppMode(nextMode);
 
-    if (nextMode === 'parent' && mobileMe.has_parent_access) {
+    if (nextMode === 'parent') {
       try {
         const nextProfile = profile ?? (await fetchParentProfile(token));
         setProfile(nextProfile);
-        const kids = nextProfile.children.filter((child) => !orgId || child.organization_id === orgId);
+        const kids = childrenForOrganization(nextProfile.children, orgId);
         const child = kids.find((item) => item.student_id === studentId) ?? kids[0] ?? null;
         setStudentId(child?.student_id ?? null);
         if (orgId) await saveActiveContext(orgId, child?.student_id ?? null, nextMode);
-      } catch {
+        setError(null);
+      } catch (err) {
         setProfile(null);
         setStudentId(null);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar os filhos vinculados a esta conta.',
+        );
       }
     } else {
       setStudentId(null);

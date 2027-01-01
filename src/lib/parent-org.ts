@@ -37,6 +37,22 @@ export function organizationFromParentMe(
   };
 }
 
+/** Escolas em que o app deve pedir /api/parent/me: primeiro as de responsável, depois as do login. */
+export function organizationsForParentProfile(
+  parentOrganizations: OrganizationLike[] | null | undefined,
+  authOrganizations: OrganizationLike[] | null | undefined,
+): OrganizationLike[] {
+  let list: OrganizationLike[] = [];
+  for (const org of parentOrganizations ?? []) {
+    if (org?.id) list = mergeOrganization(list, org);
+  }
+  if (list.length > 0) return list;
+  for (const org of authOrganizations ?? []) {
+    if (org?.id) list = mergeOrganization(list, org);
+  }
+  return list;
+}
+
 export function mergeOrganization<T extends OrganizationLike>(list: T[], next: OrganizationLike): T[] {
   if (!next.id) return list;
   const index = list.findIndex((item) => item.id === next.id);

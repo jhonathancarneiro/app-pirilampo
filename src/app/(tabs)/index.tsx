@@ -25,7 +25,7 @@ import type { IconBadgeKey } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const { colors } = useAppTheme();
-  const { activeGuardian, activeChild, canFinance, unread, contextEpoch } = useAppState();
+  const { activeGuardian, activeChild, canFinance, unread, contextEpoch, error } = useAppState();
   const [agenda, setAgenda] = useState<DailyAgendaEntry | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -36,7 +36,11 @@ export default function HomeScreen() {
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
-    if (!activeChild) return;
+    if (!activeChild) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       const [agendaRows, anns, pollRows] = await Promise.all([
         fetchDailyAgenda(activeChild.student_id).catch(() => []),
@@ -103,6 +107,15 @@ export default function HomeScreen() {
         </View>
 
         {loading ? <LoadingBlock /> : null}
+        {!loading && !activeChild ? (
+          <EmptyState
+            title="Nenhum filho disponível nesta conta"
+            detail={
+              error ||
+              'O aluno pode estar cadastrado na escola, mas o app só mostra filhos vinculados ao e-mail do login.'
+            }
+          />
+        ) : null}
 
         <Card>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}>
